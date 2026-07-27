@@ -90,6 +90,8 @@
   }
   .btn:hover { background: #fafaf9; }
   .val { font-size: 11px; color: #999; }
+  .meter { width: 60px; height: 6px; border: 1px solid #e0e0de; border-radius: 3px; overflow: hidden; background: #fafaf9; }
+  .meter i { display: block; height: 100%; width: 0%; background: #333; transition: width 0.05s linear; }
 
   /* ---------- 取色结果 ---------- */
   .palette { padding: 20px 24px; display: flex; gap: 12px; flex-wrap: wrap; }
@@ -105,7 +107,7 @@
 <body>
 <div class="wrap">
   <h1>Fluid Background Lab</h1>
-  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现原理复刻 · v2</div>
+  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3</div>
 
   <div class="card">
     <div class="card-header">
@@ -154,11 +156,20 @@
           <input type="file" id="file" accept="image/*" hidden>
         </div>
       </div>
+      <div class="ctrl">
+        <label>音频联动</label>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn" id="audioBtn">选择音乐</button>
+          <input type="file" id="audioFile" accept="audio/*" hidden>
+          <div class="meter"><i id="lvlBar"></i></div>
+        </div>
+      </div>
     </div>
     <div class="note">
       <b>模式 A</b>：Apple Music 的真实思路 —— 封面图本身复制 4 层，放大、不同速度/方向旋转，整体高斯模糊 + 提饱和。颜色天然来自封面，永远和谐。<br>
       <b>模式 B</b>：通用图形学做法 —— 先对封面取主色，再用 GLSL 分形噪声做 domain warping（域扭曲），按噪声值混合色板。Stripe 官网渐变、很多可视化工具用的是这一路。<br>
-      <b>模式 C</b>：网格渐变（Mesh Gradient）—— 4×4 控制点网格，每个点绑一个主色并按正弦轨迹漂移，GPU 在扭曲的网格上做平滑插值。iOS 18 SwiftUI 的 <b>MeshGradient</b> API 就是这个思路的官方实现。
+      <b>模式 C</b>：网格渐变（Mesh Gradient）—— 4×4 控制点网格，每个点绑一个主色并按正弦轨迹漂移，GPU 在扭曲的网格上做平滑插值。iOS 18 SwiftUI 的 <b>MeshGradient</b> API 就是这个思路的官方实现。<br>
+      <b>音频联动</b>：选一首本地音乐，Web Audio API 的 <b>AnalyserNode</b> 实时读取低频能量（鼓/贝斯），三种模式都会随音乐脉动 —— A 整体呼吸、B 扭曲加剧提亮、C 控制点摆幅变大。
     </div>
   </div>
 
@@ -170,7 +181,7 @@
     <div class="palette" id="palette"></div>
   </div>
 
-  <footer>FLUID BACKGROUND LAB · 2026</footer>
+  <footer>FLUID BACKGROUND LAB · 2026 · <a href="gooey.html" style="color:#bbb;">GOOEY LAB →</a></footer>
 </div>
 
 <script>
@@ -270,7 +281,7 @@ const gl = glc.getContext('webgl');
 const VS = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
 const FS = `
 precision highp float;
-uniform vec2 u_res; uniform float u_t;
+uniform vec2 u_res; uniform float u_t; uniform float u_audio;
 uniform vec3 u_c0, u_c1, u_c2, u_c3, u_c4;
 
 vec3 mod289(vec3 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
@@ -309,15 +320,17 @@ void main(){
   // domain warping：用噪声去扭曲噪声的采样坐标
   vec2 q = vec2(fbm(uv * 0.8 + t * 0.4),
                 fbm(uv * 0.8 + vec2(5.2, 1.3) - t * 0.3));
-  vec2 r = vec2(fbm(uv * 0.8 + 2.2 * q + vec2(1.7, 9.2) + t * 0.25),
-                fbm(uv * 0.8 + 2.2 * q + vec2(8.3, 2.8) - t * 0.2));
-  float n = fbm(uv * 0.8 + 2.5 * r);
+  float w = 2.2 + 2.5 * u_audio;   // 音频能量加剧扭曲
+  vec2 r = vec2(fbm(uv * 0.8 + w * q + vec2(1.7, 9.2) + t * 0.25),
+                fbm(uv * 0.8 + w * q + vec2(8.3, 2.8) - t * 0.2));
+  float n = fbm(uv * 0.8 + (2.5 + 2.0 * u_audio) * r);
 
   vec3 col = mix(u_c0, u_c1, smoothstep(0.15, 0.85, n));
   col = mix(col, u_c2, smoothstep(0.3, 0.9, q.x));
   col = mix(col, u_c3, smoothstep(0.4, 0.95, r.y));
   col = mix(col, u_c4, smoothstep(0.55, 1.0, q.y * r.x));
   col *= 0.85 + 0.15 * n;                       // 轻微明暗起伏
+  col *= 1.0 + 0.35 * u_audio;                  // 随音乐提亮
   col *= 1.0 - 0.35 * length(uv - vec2(u_res.x / u_res.y * 0.5, 0.5)); // 暗角
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -383,13 +396,14 @@ for (let i = 0; i < MG; i++) for (let j = 0; j < MG; j++) {
 }
 const smooth = x => x * x * (3 - 2 * x);
 const meshVerts = new Float32Array((MG-1) * (MG-1) * SUB * SUB * 6 * 5);
-function drawMesh(t) {
+function drawMesh(t, amp) {
+  amp = amp || 0.11;
   // 1. 控制点当前位置（正弦漂移）与颜色
   const pts = ctrl.map((c, idx) => {
     const col = palette[(Math.floor(idx / MG) * 3 + (idx % MG) * 5) % palette.length] || [90, 90, 140];
     return {
-      x: c.bx + 0.11 * Math.sin(t * c.w1 + c.ph1),
-      y: c.by + 0.11 * Math.cos(t * c.w2 + c.ph2),
+      x: c.bx + amp * Math.sin(t * c.w1 + c.ph1),
+      y: c.by + amp * Math.cos(t * c.w2 + c.ph2),
       r: col[0]/255, g: col[1]/255, b: col[2]/255,
     };
   });
@@ -417,6 +431,21 @@ const fxA = document.getElementById('fxA');
 let mode = 'A', paused = false, speed = 1, simT = 0, lastT = 0;
 let palette = [];
 
+/* ---------- 音频联动：AnalyserNode 取低频能量 ---------- */
+let audioCtx = null, analyser = null, audioLevel = 0;
+const freqData = new Uint8Array(128);
+const audioEl = new Audio(); audioEl.loop = true;
+function updateAudioLevel() {
+  if (analyser && !audioEl.paused) {
+    analyser.getByteFrequencyData(freqData);
+    let bass = 0;
+    for (let i = 1; i < 12; i++) bass += freqData[i];   // 低频段（鼓/贝斯）
+    bass /= 11 * 255;
+    audioLevel += (bass - audioLevel) * (bass > audioLevel ? 0.35 : 0.08); // 快起慢落
+  } else audioLevel *= 0.95;
+  document.getElementById('lvlBar').style.width = Math.min(100, audioLevel * 140).toFixed(1) + '%';
+}
+
 function resize() {
   const dpr = Math.min(devicePixelRatio, 1.5);
   glc.width = stage.clientWidth * dpr;
@@ -431,14 +460,19 @@ function frame(t) {
   const dt = lastT ? (t - lastT) / 1000 : 0;
   lastT = t;
   if (!paused) simT += dt * speed;
+  updateAudioLevel();
+  if (mode === 'A')
+    fxA.style.transform = audioLevel > 0.005
+      ? `scale(${(1.25 + 0.12 * audioLevel).toFixed(4)}) translateZ(0)` : '';
   if (mode === 'B' && !paused) {
     gl.uniform2f(U('u_res'), glc.width, glc.height);
     gl.uniform1f(U('u_t'), simT);
+    gl.uniform1f(U('u_audio'), audioLevel);
     palette.slice(0, 5).forEach((c, i) =>
       gl.uniform3f(U('u_c' + i), c[0]/255, c[1]/255, c[2]/255));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
-  if (mode === 'C' && !paused) drawMesh(simT * 0.35);
+  if (mode === 'C' && !paused) drawMesh(simT, 0.11 + 0.12 * audioLevel);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -481,7 +515,7 @@ function setMode(m) {
   document.getElementById('blurCtrl').style.display = m === 'A' ? '' : 'none';
   document.getElementById('modeTag').textContent = MODE_NAMES[m];
   if (m !== 'A') resize();
-  if (m === 'C' && palette.length) drawMesh(simT * 0.35);
+  if (m === 'C' && palette.length) drawMesh(simT);
 }
 document.getElementById('btnA').onclick = () => setMode('A');
 document.getElementById('btnB').onclick = () => setMode('B');
@@ -494,6 +528,27 @@ document.getElementById('spd').oninput = e => {
 document.getElementById('blur').oninput = e => {
   document.getElementById('blurVal').textContent = e.target.value + 'px';
   fxA.style.setProperty('--blur', e.target.value + 'px');
+};
+document.getElementById('audioFile').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const srcNode = audioCtx.createMediaElementSource(audioEl);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    srcNode.connect(analyser);
+    analyser.connect(audioCtx.destination);
+  }
+  audioEl.src = URL.createObjectURL(f);
+  audioCtx.resume();
+  audioEl.play();
+  document.getElementById('audioBtn').textContent = '暂停音乐';
+});
+document.getElementById('audioBtn').onclick = function () {
+  if (!audioEl.src) { document.getElementById('audioFile').click(); return; }
+  if (audioEl.paused) { audioEl.play(); this.textContent = '暂停音乐'; }
+  else { audioEl.pause(); this.textContent = '继续音乐'; }
 };
 document.getElementById('pauseBtn').onclick = function () {
   paused = !paused;

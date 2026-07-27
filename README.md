@@ -1,6 +1,6 @@
 # Fluid Background Lab
 
-复刻 Apple Music 全屏播放页的动态流体背景，一个页面里对比三种实现路线。
+复刻 Apple Music 全屏播放页的动态流体背景，一个页面里对比三种实现路线，并支持 **音频联动**（背景随音乐脉动）。附带一个粘液效果实验页 `gooey.html`。
 
 单文件、零依赖、纯浏览器运行 —— 打开 `index.html` 即可。
 
@@ -50,10 +50,31 @@ n = fbm(uv + k·r)    // 再扭曲一次 → 流体感
 | C 网格渐变 | 控制点网格插值 | 中 | 中 | iOS 18 MeshGradient |
 | B 噪声着色器 | GLSL domain warping | 高（需写 shader） | 最高 | Stripe 官网 |
 
+## 音频联动
+
+点「选择音乐」载入本地音频，Web Audio API 的 `AnalyserNode` 每帧读取频谱、取低频段（鼓/贝斯）能量，快起慢落平滑后喂给三种模式：
+
+- 模式 A：整体缩放"呼吸"
+- 模式 B：shader 的 `u_audio` uniform → 扭曲加剧 + 提亮
+- 模式 C：控制点摆幅变大
+
+```js
+analyser.getByteFrequencyData(freqData);          // 实时频谱
+bass = avg(freqData[1..12]) / 255;                // 低频能量 0~1
+audioLevel += (bass - audioLevel) * (上升?0.35:0.08); // 快起慢落
+```
+
+## Gooey Lab（`gooey.html`）
+
+![Gooey](assets/gooey.jpeg)
+
+粘液 / Metaball 效果：一组普通圆形 → `feGaussianBlur` 高斯模糊（让相邻圆的 alpha 在中间叠加）→ `feColorMatrix` 把 alpha 乘 22 减 11（硬阈值化）。"模糊的重叠区"变成"实心的连接颈"，圆就像液滴一样黏住、融合、分开。页面里可以调黏度，也可以关掉滤镜"看穿魔术"。
+
 ## 使用
 
 - 直接双击打开 `index.html`（无需服务器）；
 - 把任意专辑封面**拖进画面**或点「换封面」，三种模式的配色都会随封面变化；
+- 「选择音乐」载入本地音频开启音频联动；
 - 可调速度；模式 A 可调模糊半径；页面下方显示 k-means 取出的 5 个主色。
 
 ## License

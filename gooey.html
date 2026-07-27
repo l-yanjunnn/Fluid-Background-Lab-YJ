@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GOOEY LAB</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #f4f4f2;
+    font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', monospace;
+    color: #333;
+    padding: 40px 20px 60px;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  h1 {
+    font-size: 14px; font-weight: 400; letter-spacing: 4px;
+    text-transform: uppercase; color: #999; text-align: center;
+    margin-bottom: 8px;
+  }
+  .subtitle { text-align: center; font-size: 11px; color: #bbb; letter-spacing: 1px; margin-bottom: 32px; }
+  .card {
+    background: #fff; border: 1px solid #e4e4e2; border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04); margin-bottom: 20px; overflow: hidden;
+  }
+  .card-header {
+    padding: 20px 24px; border-bottom: 1px solid #eee;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .card-header h2 { font-size: 13px; font-weight: 500; color: #666; letter-spacing: 1px; }
+  .tag { font-size: 11px; color: #999; background: #f0f0ee; padding: 4px 10px; border-radius: 4px; }
+
+  /* ---------- 舞台 ---------- */
+  .stage {
+    position: relative; width: 100%; aspect-ratio: 16 / 9;
+    background: #fafaf9; overflow: hidden; border-bottom: 1px solid #eee;
+  }
+  .goo-group { position: absolute; inset: 0; filter: url(#goo); }
+  .ball {
+    position: absolute; border-radius: 50%;
+    animation: float ease-in-out infinite alternate;
+  }
+  @keyframes float {
+    0%   { transform: translate(0, 0); }
+    50%  { transform: translate(var(--dx), calc(var(--dy) * -0.6)); }
+    100% { transform: translate(calc(var(--dx) * -0.7), var(--dy)); }
+  }
+
+  /* ---------- 控制区 ---------- */
+  .controls { padding: 20px 24px; display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
+  .ctrl { display: flex; flex-direction: column; gap: 8px; }
+  .ctrl label { font-size: 10px; color: #aaa; letter-spacing: 2px; text-transform: uppercase; }
+  input[type=range] { width: 140px; accent-color: #333; }
+  .btn {
+    font-family: inherit; font-size: 11px; color: #666; background: #fff;
+    border: 1px solid #e0e0de; border-radius: 6px; padding: 8px 14px; cursor: pointer;
+  }
+  .btn:hover { background: #fafaf9; }
+  .val { font-size: 11px; color: #999; }
+  .note { padding: 16px 24px; font-size: 11px; color: #999; line-height: 1.8; border-top: 1px solid #eee; }
+  .note b { color: #666; font-weight: 500; }
+  .note code { background: #f0f0ee; padding: 1px 5px; border-radius: 3px; font-size: 10px; }
+  footer { text-align: center; font-size: 11px; color: #ccc; letter-spacing: 2px; margin-top: 32px; }
+  footer a { color: #bbb; }
+</style>
+</head>
+<body>
+<!-- SVG 滤镜定义：模糊 + alpha 阈值化 = 粘液 -->
+<svg width="0" height="0" style="position:absolute;">
+  <defs>
+    <filter id="goo">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="14" result="blur"/>
+      <feColorMatrix in="blur" mode="matrix"
+        values="1 0 0 0 0
+                0 1 0 0 0
+                0 0 1 0 0
+                0 0 0 22 -11" result="goo"/>
+    </filter>
+  </defs>
+</svg>
+
+<div class="wrap">
+  <h1>Gooey Lab</h1>
+  <div class="subtitle">粘液 / METABALL 效果 · 模糊 + ALPHA 阈值化 · v1</div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2>效果舞台</h2>
+      <span class="tag" id="stateTag">滤镜开启</span>
+    </div>
+    <div class="stage">
+      <div class="goo-group" id="goo-group"></div>
+    </div>
+    <div class="controls">
+      <div class="ctrl">
+        <label>黏度（模糊半径）<span class="val" id="gooVal">14</span></label>
+        <input type="range" id="gooAmt" min="2" max="26" step="1" value="14">
+      </div>
+      <div class="ctrl">
+        <label>操作</label>
+        <div style="display:flex; gap:8px;">
+          <button class="btn" id="toggleBtn">关掉滤镜看原形</button>
+        </div>
+      </div>
+    </div>
+    <div class="note">
+      <b>魔术只有两步</b>：① 一组普通圆形做 <code>feGaussianBlur</code> 高斯模糊——两个圆靠近时，模糊让它们的
+      <b>alpha（不透明度）在中间地带叠加</b>；② <code>feColorMatrix</code> 把 alpha 乘 22 再减 11——相当于一个
+      <b>硬阈值</b>：叠加超过半透明的地方变成实心，不够的地方彻底消失。于是"模糊的重叠区"变成了"实心的连接颈"，两个圆看起来就像液滴一样黏住、融合、再分开。<br>
+      <b>点「关掉滤镜看原形」</b>就能看穿魔术：底下只是几个匀速漂浮的普通圆。CSS 极简版同理：父元素
+      <code>filter: contrast(20)</code> + 子元素 <code>filter: blur(10px)</code>。这是「廉价操作的组合产生复杂观感」家族的又一成员——和 Apple Music 背景（旋转+模糊）是同一个哲学。
+    </div>
+  </div>
+
+  <footer><a href="index.html">← FLUID LAB</a> · GOOEY LAB · 2026</footer>
+</div>
+
+<script>
+// 生成漂浮的圆：复用 Fluid Lab 默认封面的主色系
+const COLORS = ['#e05f4e', '#8a4f9e', '#3a6bc4', '#f0a94e', '#4ba98a', '#c94f7c'];
+const BALLS = [
+  // [left%, top%, size(px), color idx, duration(s), dx(px), dy(px)]
+  [18, 30, 130, 0, 9,  180, 120],
+  [34, 55, 90,  1, 12, -160, -90],
+  [50, 25, 150, 2, 10, 140, 160],
+  [62, 60, 100, 3, 8,  -190, 80],
+  [76, 35, 120, 4, 13, -140, -130],
+  [28, 70, 70,  5, 7,  200, -70],
+  [55, 45, 60,  0, 6,  -120, 140],
+  [70, 20, 80,  1, 11, 160, 100],
+];
+document.getElementById('goo-group').innerHTML = BALLS.map(([l, t, s, ci, dur, dx, dy]) => `
+  <div class="ball" style="
+    left:${l}%; top:${t}%; width:${s}px; height:${s}px;
+    background:${COLORS[ci]};
+    animation-duration:${dur}s;
+    --dx:${dx}px; --dy:${dy}px;"></div>`).join('');
+
+const blurNode = document.querySelector('#goo feGaussianBlur');
+document.getElementById('gooAmt').oninput = e => {
+  blurNode.setAttribute('stdDeviation', e.target.value);
+  document.getElementById('gooVal').textContent = e.target.value;
+};
+
+let gooOn = true;
+document.getElementById('toggleBtn').onclick = function () {
+  gooOn = !gooOn;
+  document.getElementById('goo-group').style.filter = gooOn ? 'url(#goo)' : 'none';
+  this.textContent = gooOn ? '关掉滤镜看原形' : '打开滤镜';
+  document.getElementById('stateTag').textContent = gooOn ? '滤镜开启' : '滤镜关闭 · 原形毕露';
+};
+</script>
+</body>
+</html>
