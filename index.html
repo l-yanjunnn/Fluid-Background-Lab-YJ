@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FLUID BACKGROUND LAB</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #f4f4f2;
+    font-family: 'SF Mono', 'JetBrains Mono', 'Fira Code', monospace;
+    color: #333;
+    padding: 40px 20px 60px;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  h1 {
+    font-size: 14px; font-weight: 400; letter-spacing: 4px;
+    text-transform: uppercase; color: #999; text-align: center;
+    margin-bottom: 8px;
+  }
+  .subtitle { text-align: center; font-size: 11px; color: #bbb; letter-spacing: 1px; margin-bottom: 32px; }
+
+  .card {
+    background: #fff; border: 1px solid #e4e4e2; border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04); margin-bottom: 20px; overflow: hidden;
+  }
+  .card-header {
+    padding: 20px 24px; border-bottom: 1px solid #eee;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .card-header h2 { font-size: 13px; font-weight: 500; color: #666; letter-spacing: 1px; }
+  .tag { font-size: 11px; color: #999; background: #f0f0ee; padding: 4px 10px; border-radius: 4px; }
+
+  /* ---------- 舞台（效果本身是内容，允许深色） ---------- */
+  .stage {
+    position: relative; width: 100%; aspect-ratio: 16 / 9;
+    background: #111; overflow: hidden;
+  }
+  /* 模式 A：旋转模糊层 */
+  .fx-wrap {
+    position: absolute; inset: -15%;
+    filter: blur(var(--blur, 60px)) saturate(1.7) brightness(0.9);
+    transform: scale(1.25) translateZ(0);
+  }
+  .layer {
+    position: absolute; aspect-ratio: 1;
+    background-size: cover; background-position: center;
+    animation: spin linear infinite;
+  }
+  .l0 { inset: 0; aspect-ratio: auto; animation: none; } /* 静态打底，避免露黑 */
+  .l1 { left: -18%; top: -28%; width: 85%; animation-duration: calc(38s / var(--speed, 1)); }
+  .l2 { right: -22%; top: -12%; width: 78%; animation-duration: calc(52s / var(--speed, 1)); animation-direction: reverse; }
+  .l3 { left: 12%; bottom: -32%; width: 95%; animation-duration: calc(44s / var(--speed, 1)); }
+  .l4 { left: 28%; top: 12%; width: 55%; animation-duration: calc(27s / var(--speed, 1)); animation-direction: reverse; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .paused .layer { animation-play-state: paused; }
+
+  /* 模式 B / C：画布 */
+  #glc, #meshc { position: absolute; inset: 0; width: 100%; height: 100%; display: none; }
+
+  /* 仿播放器前景 */
+  .np {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; pointer-events: none;
+  }
+  .np img {
+    width: 120px; height: 120px; border-radius: 8px; object-fit: cover;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+  }
+  .np .t1 { font-size: 13px; color: rgba(255,255,255,0.95); letter-spacing: 1px; text-shadow: 0 1px 8px rgba(0,0,0,0.3); }
+  .np .t2 { font-size: 11px; color: rgba(255,255,255,0.6); letter-spacing: 1px; }
+  .np .bar { width: 200px; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.25); overflow: hidden; }
+  .np .bar i { display: block; height: 100%; width: 38%; background: rgba(255,255,255,0.85); }
+
+  /* ---------- 控制区 ---------- */
+  .controls { padding: 20px 24px; display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
+  .ctrl { display: flex; flex-direction: column; gap: 8px; }
+  .ctrl label { font-size: 10px; color: #aaa; letter-spacing: 2px; text-transform: uppercase; }
+  .seg { display: flex; border: 1px solid #e0e0de; border-radius: 6px; overflow: hidden; }
+  .seg button {
+    font-family: inherit; font-size: 11px; color: #999; background: #fafaf9;
+    border: none; padding: 8px 14px; cursor: pointer;
+  }
+  .seg button.on { background: #333; color: #fff; }
+  .seg button + button { border-left: 1px solid #e0e0de; }
+  input[type=range] { width: 140px; accent-color: #333; }
+  .btn {
+    font-family: inherit; font-size: 11px; color: #666; background: #fff;
+    border: 1px solid #e0e0de; border-radius: 6px; padding: 8px 14px; cursor: pointer;
+  }
+  .btn:hover { background: #fafaf9; }
+  .val { font-size: 11px; color: #999; }
+
+  /* ---------- 取色结果 ---------- */
+  .palette { padding: 20px 24px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .sw { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+  .sw .chip { width: 64px; height: 40px; border-radius: 8px; border: 1px solid #e0e0de; }
+  .sw .hex { font-size: 10px; color: #aaa; }
+
+  .note { padding: 16px 24px; font-size: 11px; color: #999; line-height: 1.8; border-top: 1px solid #eee; }
+  .note b { color: #666; font-weight: 500; }
+  footer { text-align: center; font-size: 11px; color: #ccc; letter-spacing: 2px; margin-top: 32px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Fluid Background Lab</h1>
+  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现原理复刻 · v2</div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2>效果舞台</h2>
+      <span class="tag" id="modeTag">模式 A · 旋转模糊层</span>
+    </div>
+    <div class="stage" id="stage">
+      <div class="fx-wrap" id="fxA">
+        <div class="layer l0"></div>
+        <div class="layer l1"></div>
+        <div class="layer l2"></div>
+        <div class="layer l3"></div>
+        <div class="layer l4"></div>
+      </div>
+      <canvas id="glc"></canvas>
+      <canvas id="meshc"></canvas>
+      <div class="np">
+        <img id="npArt" alt="">
+        <div class="t1">Sample Track</div>
+        <div class="t2">FLUID LAB — Demo</div>
+        <div class="bar"><i></i></div>
+      </div>
+    </div>
+    <div class="controls">
+      <div class="ctrl">
+        <label>渲染模式</label>
+        <div class="seg">
+          <button id="btnA" class="on">A 旋转模糊层</button>
+          <button id="btnB">B 噪声着色器</button>
+          <button id="btnC">C 网格渐变</button>
+        </div>
+      </div>
+      <div class="ctrl">
+        <label>速度 <span class="val" id="spdVal">1.0x</span></label>
+        <input type="range" id="spd" min="0.2" max="3" step="0.1" value="1">
+      </div>
+      <div class="ctrl" id="blurCtrl">
+        <label>模糊 <span class="val" id="blurVal">60px</span></label>
+        <input type="range" id="blur" min="10" max="100" step="5" value="60">
+      </div>
+      <div class="ctrl">
+        <label>操作</label>
+        <div style="display:flex; gap:8px;">
+          <button class="btn" id="pauseBtn">暂停</button>
+          <button class="btn" onclick="document.getElementById('file').click()">换封面</button>
+          <input type="file" id="file" accept="image/*" hidden>
+        </div>
+      </div>
+    </div>
+    <div class="note">
+      <b>模式 A</b>：Apple Music 的真实思路 —— 封面图本身复制 4 层，放大、不同速度/方向旋转，整体高斯模糊 + 提饱和。颜色天然来自封面，永远和谐。<br>
+      <b>模式 B</b>：通用图形学做法 —— 先对封面取主色，再用 GLSL 分形噪声做 domain warping（域扭曲），按噪声值混合色板。Stripe 官网渐变、很多可视化工具用的是这一路。<br>
+      <b>模式 C</b>：网格渐变（Mesh Gradient）—— 4×4 控制点网格，每个点绑一个主色并按正弦轨迹漂移，GPU 在扭曲的网格上做平滑插值。iOS 18 SwiftUI 的 <b>MeshGradient</b> API 就是这个思路的官方实现。
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2>封面取色结果</h2>
+      <span class="tag">K-MEANS · K=5 · 提饱和后</span>
+    </div>
+    <div class="palette" id="palette"></div>
+  </div>
+
+  <footer>FLUID BACKGROUND LAB · 2026</footer>
+</div>
+
+<script>
+/* ================= 默认封面：程序化生成一张"专辑图" ================= */
+function makeDefaultCover() {
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 512, 512);
+  g.addColorStop(0, '#e96443'); g.addColorStop(0.5, '#904e95'); g.addColorStop(1, '#2b5876');
+  x.fillStyle = g; x.fillRect(0, 0, 512, 512);
+  x.globalCompositeOperation = 'lighter';
+  const dots = [[140,160,120,'#ffd452'],[380,140,90,'#43cea2'],[300,400,140,'#f45c43'],[120,420,80,'#4568dc']];
+  for (const [px, py, r, col] of dots) {
+    const rg = x.createRadialGradient(px, py, 0, px, py, r);
+    rg.addColorStop(0, col); rg.addColorStop(1, 'transparent');
+    x.fillStyle = rg; x.beginPath(); x.arc(px, py, r, 0, 7); x.fill();
+  }
+  return c.toDataURL();
+}
+
+/* ================= 取色：缩样 + K-means ================= */
+function extractPalette(img, k = 5) {
+  const c = document.createElement('canvas'); c.width = c.height = 48;
+  const x = c.getContext('2d');
+  x.drawImage(img, 0, 0, 48, 48);
+  const d = x.getImageData(0, 0, 48, 48).data;
+  const px = [];
+  for (let i = 0; i < d.length; i += 4) px.push([d[i], d[i+1], d[i+2]]);
+
+  // 初始中心：均匀采样
+  let centers = [];
+  for (let i = 0; i < k; i++) centers.push(px[Math.floor(px.length * (i + 0.5) / k)].slice());
+
+  for (let iter = 0; iter < 10; iter++) {
+    const sums = centers.map(() => [0, 0, 0, 0]);
+    for (const p of px) {
+      let bi = 0, bd = Infinity;
+      for (let ci = 0; ci < k; ci++) {
+        const cc = centers[ci];
+        const dist = (p[0]-cc[0])**2 + (p[1]-cc[1])**2 + (p[2]-cc[2])**2;
+        if (dist < bd) { bd = dist; bi = ci; }
+      }
+      const s = sums[bi]; s[0]+=p[0]; s[1]+=p[1]; s[2]+=p[2]; s[3]++;
+    }
+    centers = sums.map((s, i) => s[3] ? [s[0]/s[3], s[1]/s[3], s[2]/s[3]] : centers[i]);
+  }
+
+  // 记录簇大小
+  const counts = centers.map(() => 0);
+  for (const p of px) {
+    let bi = 0, bd = Infinity;
+    centers.forEach((cc, ci) => {
+      const dist = (p[0]-cc[0])**2 + (p[1]-cc[1])**2 + (p[2]-cc[2])**2;
+      if (dist < bd) { bd = dist; bi = ci; }
+    });
+    counts[bi]++;
+  }
+
+  // 按 饱和度 × sqrt(占比) 排序，并提饱和、压亮度区间（Apple 同款处理思路）
+  const scored = centers.map((cc, i) => {
+    const [h, s, l] = rgb2hsl(cc);
+    return { rgb: cc, hsl: [h, s, l], score: (s + 0.05) * Math.sqrt(counts[i]) };
+  }).sort((a, b) => b.score - a.score);
+
+  return scored.map(o => {
+    let [h, s, l] = o.hsl;
+    s = Math.min(1, s * 1.4 + 0.05);
+    l = Math.max(0.22, Math.min(0.62, l));
+    return hsl2rgb(h, s, l);
+  });
+}
+function rgb2hsl([r, g, b]) {
+  r/=255; g/=255; b/=255;
+  const mx = Math.max(r,g,b), mn = Math.min(r,g,b), l = (mx+mn)/2;
+  if (mx === mn) return [0, 0, l];
+  const dl = mx - mn;
+  const s = l > 0.5 ? dl/(2-mx-mn) : dl/(mx+mn);
+  let h;
+  if (mx === r) h = ((g-b)/dl + (g < b ? 6 : 0)) / 6;
+  else if (mx === g) h = ((b-r)/dl + 2) / 6;
+  else h = ((r-g)/dl + 4) / 6;
+  return [h, s, l];
+}
+function hsl2rgb(h, s, l) {
+  const f = n => {
+    const kk = (n + h*12) % 12;
+    const a = s * Math.min(l, 1-l);
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(kk-3, 9-kk, 1))));
+  };
+  return [f(0), f(8), f(4)];
+}
+const hex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('');
+
+/* ================= WebGL 着色器（模式 B） ================= */
+const glc = document.getElementById('glc');
+const gl = glc.getContext('webgl');
+const VS = 'attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }';
+const FS = `
+precision highp float;
+uniform vec2 u_res; uniform float u_t;
+uniform vec3 u_c0, u_c1, u_c2, u_c3, u_c4;
+
+vec3 mod289(vec3 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+vec2 mod289(vec2 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+vec3 permute(vec3 x){ return mod289(((x*34.0)+1.0)*x); }
+float snoise(vec2 v){
+  const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+  vec2 i = floor(v + dot(v, C.yy));
+  vec2 x0 = v - i + dot(i, C.xx);
+  vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vec4 x12 = x0.xyxy + C.xxzz; x12.xy -= i1;
+  i = mod289(i);
+  vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+  vec3 m = max(0.5 - vec3(dot(x0,x0), dot(x12.xy,x12.xy), dot(x12.zw,x12.zw)), 0.0);
+  m = m*m; m = m*m;
+  vec3 xf = 2.0 * fract(p * C.www) - 1.0;
+  vec3 h = abs(xf) - 0.5;
+  vec3 ox = floor(xf + 0.5);
+  vec3 a0 = xf - ox;
+  m *= 1.79284291400159 - 0.85373472095314 * (a0*a0 + h*h);
+  vec3 g;
+  g.x = a0.x * x0.x + h.x * x0.y;
+  g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+  return 130.0 * dot(m, g);
+}
+float fbm(vec2 p){
+  float v = 0.0, a = 0.55;
+  for (int i = 0; i < 3; i++){ v += a * snoise(p); p *= 2.0; a *= 0.45; }
+  return v * 0.5 + 0.5;
+}
+void main(){
+  vec2 uv = gl_FragCoord.xy / u_res;
+  uv.x *= u_res.x / u_res.y;
+  float t = u_t * 0.06;
+
+  // domain warping：用噪声去扭曲噪声的采样坐标
+  vec2 q = vec2(fbm(uv * 0.8 + t * 0.4),
+                fbm(uv * 0.8 + vec2(5.2, 1.3) - t * 0.3));
+  vec2 r = vec2(fbm(uv * 0.8 + 2.2 * q + vec2(1.7, 9.2) + t * 0.25),
+                fbm(uv * 0.8 + 2.2 * q + vec2(8.3, 2.8) - t * 0.2));
+  float n = fbm(uv * 0.8 + 2.5 * r);
+
+  vec3 col = mix(u_c0, u_c1, smoothstep(0.15, 0.85, n));
+  col = mix(col, u_c2, smoothstep(0.3, 0.9, q.x));
+  col = mix(col, u_c3, smoothstep(0.4, 0.95, r.y));
+  col = mix(col, u_c4, smoothstep(0.55, 1.0, q.y * r.x));
+  col *= 0.85 + 0.15 * n;                       // 轻微明暗起伏
+  col *= 1.0 - 0.35 * length(uv - vec2(u_res.x / u_res.y * 0.5, 0.5)); // 暗角
+  gl_FragColor = vec4(col, 1.0);
+}`;
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const locP = gl.getAttribLocation(prog, 'p');
+gl.enableVertexAttribArray(locP);
+gl.vertexAttribPointer(locP, 2, gl.FLOAT, false, 0, 0);
+const U = n => gl.getUniformLocation(prog, n);
+
+/* ================= 网格渐变（模式 C） =================
+   原理与 iOS 18 SwiftUI MeshGradient 相同：
+   一个 4×4 的控制点网格，每个点绑定 位置 + 颜色；
+   位置沿正弦轨迹缓慢漂移，GPU 在扭曲后的网格上平滑插值颜色。
+   这里用 JS 做细分插值（每格 14×14，smoothstep 缓动保证格间平滑），
+   顶点颜色交给 WebGL 光栅化插值。 */
+const meshc = document.getElementById('meshc');
+const mgl = meshc.getContext('webgl');
+const MVS = `attribute vec2 p; attribute vec3 c; varying vec3 vc;
+void main(){ vc = c; gl_Position = vec4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0); }`;
+const MFS = `precision mediump float; varying vec3 vc;
+void main(){ gl_FragColor = vec4(vc, 1.0); }`;
+function mcompile(type, src) {
+  const s = mgl.createShader(type);
+  mgl.shaderSource(s, src); mgl.compileShader(s);
+  if (!mgl.getShaderParameter(s, mgl.COMPILE_STATUS)) console.error(mgl.getShaderInfoLog(s));
+  return s;
+}
+const mprog = mgl.createProgram();
+mgl.attachShader(mprog, mcompile(mgl.VERTEX_SHADER, MVS));
+mgl.attachShader(mprog, mcompile(mgl.FRAGMENT_SHADER, MFS));
+mgl.linkProgram(mprog); mgl.useProgram(mprog);
+const mbuf = mgl.createBuffer();
+mgl.bindBuffer(mgl.ARRAY_BUFFER, mbuf);
+const mLocP = mgl.getAttribLocation(mprog, 'p');
+const mLocC = mgl.getAttribLocation(mprog, 'c');
+mgl.enableVertexAttribArray(mLocP);
+mgl.enableVertexAttribArray(mLocC);
+mgl.vertexAttribPointer(mLocP, 2, mgl.FLOAT, false, 20, 0);
+mgl.vertexAttribPointer(mLocC, 3, mgl.FLOAT, false, 20, 8);
+
+const MG = 4;          // 4×4 控制点
+const SUB = 14;        // 每格细分 14×14
+const ctrl = [];       // {bx, by, ph1, ph2, w1, w2}
+for (let i = 0; i < MG; i++) for (let j = 0; j < MG; j++) {
+  ctrl.push({
+    bx: -0.16 + 1.32 * j / (MG - 1),
+    by: -0.16 + 1.32 * i / (MG - 1),
+    ph1: i * 1.7 + j * 2.3, ph2: i * 3.1 + j * 1.3,
+    w1: 0.5 + 0.13 * ((i * 5 + j * 3) % 4), w2: 0.4 + 0.11 * ((i * 2 + j * 7) % 4),
+  });
+}
+const smooth = x => x * x * (3 - 2 * x);
+const meshVerts = new Float32Array((MG-1) * (MG-1) * SUB * SUB * 6 * 5);
+function drawMesh(t) {
+  // 1. 控制点当前位置（正弦漂移）与颜色
+  const pts = ctrl.map((c, idx) => {
+    const col = palette[(Math.floor(idx / MG) * 3 + (idx % MG) * 5) % palette.length] || [90, 90, 140];
+    return {
+      x: c.bx + 0.11 * Math.sin(t * c.w1 + c.ph1),
+      y: c.by + 0.11 * Math.cos(t * c.w2 + c.ph2),
+      r: col[0]/255, g: col[1]/255, b: col[2]/255,
+    };
+  });
+  // 2. 逐格细分，双线性 + smoothstep 插值出细网格顶点
+  let o = 0;
+  const lerpPt = (a, b, k) => ({ x: a.x+(b.x-a.x)*k, y: a.y+(b.y-a.y)*k, r: a.r+(b.r-a.r)*k, g: a.g+(b.g-a.g)*k, b: a.b+(b.b-a.b)*k });
+  const bilerp = (p00, p10, p01, p11, u, v) => lerpPt(lerpPt(p00, p10, u), lerpPt(p01, p11, u), v);
+  for (let i = 0; i < MG-1; i++) for (let j = 0; j < MG-1; j++) {
+    const p00 = pts[i*MG+j], p10 = pts[i*MG+j+1], p01 = pts[(i+1)*MG+j], p11 = pts[(i+1)*MG+j+1];
+    for (let si = 0; si < SUB; si++) for (let sj = 0; sj < SUB; sj++) {
+      const u0 = smooth(sj/SUB), u1 = smooth((sj+1)/SUB);
+      const v0 = smooth(si/SUB), v1 = smooth((si+1)/SUB);
+      const a = bilerp(p00,p10,p01,p11,u0,v0), b = bilerp(p00,p10,p01,p11,u1,v0),
+            c = bilerp(p00,p10,p01,p11,u0,v1), d = bilerp(p00,p10,p01,p11,u1,v1);
+      for (const q of [a,b,c, b,d,c]) { meshVerts[o++]=q.x; meshVerts[o++]=q.y; meshVerts[o++]=q.r; meshVerts[o++]=q.g; meshVerts[o++]=q.b; }
+    }
+  }
+  mgl.bufferData(mgl.ARRAY_BUFFER, meshVerts, mgl.DYNAMIC_DRAW);
+  mgl.drawArrays(mgl.TRIANGLES, 0, meshVerts.length / 5);
+}
+
+/* ================= 状态与主循环 ================= */
+const stage = document.getElementById('stage');
+const fxA = document.getElementById('fxA');
+let mode = 'A', paused = false, speed = 1, simT = 0, lastT = 0;
+let palette = [];
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio, 1.5);
+  glc.width = stage.clientWidth * dpr;
+  glc.height = stage.clientHeight * dpr;
+  gl.viewport(0, 0, glc.width, glc.height);
+  meshc.width = glc.width; meshc.height = glc.height;
+  mgl.viewport(0, 0, meshc.width, meshc.height);
+}
+addEventListener('resize', resize);
+
+function frame(t) {
+  const dt = lastT ? (t - lastT) / 1000 : 0;
+  lastT = t;
+  if (!paused) simT += dt * speed;
+  if (mode === 'B' && !paused) {
+    gl.uniform2f(U('u_res'), glc.width, glc.height);
+    gl.uniform1f(U('u_t'), simT);
+    palette.slice(0, 5).forEach((c, i) =>
+      gl.uniform3f(U('u_c' + i), c[0]/255, c[1]/255, c[2]/255));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  if (mode === 'C' && !paused) drawMesh(simT * 0.35);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ================= 装载图片 ================= */
+function loadCover(src) {
+  const img = new Image();
+  img.onload = () => {
+    palette = extractPalette(img);
+    while (palette.length < 5) palette.push(palette[palette.length - 1] || [80, 80, 120]);
+    document.getElementById('npArt').src = src;
+    document.querySelectorAll('.layer').forEach(el => el.style.backgroundImage = `url(${src})`);
+    const pal = document.getElementById('palette');
+    pal.innerHTML = palette.map(c =>
+      `<div class="sw"><div class="chip" style="background:${hex(c)}"></div><div class="hex">${hex(c)}</div></div>`
+    ).join('');
+  };
+  img.src = src;
+}
+document.getElementById('file').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) loadCover(URL.createObjectURL(f));
+});
+stage.addEventListener('dragover', e => e.preventDefault());
+stage.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (f && f.type.startsWith('image/')) loadCover(URL.createObjectURL(f));
+});
+
+/* ================= 控件 ================= */
+const MODE_NAMES = { A: '模式 A · 旋转模糊层', B: '模式 B · 噪声着色器', C: '模式 C · 网格渐变' };
+function setMode(m) {
+  mode = m;
+  for (const k of ['A', 'B', 'C'])
+    document.getElementById('btn' + k).classList.toggle('on', m === k);
+  fxA.style.display = m === 'A' ? '' : 'none';
+  glc.style.display = m === 'B' ? 'block' : 'none';
+  meshc.style.display = m === 'C' ? 'block' : 'none';
+  document.getElementById('blurCtrl').style.display = m === 'A' ? '' : 'none';
+  document.getElementById('modeTag').textContent = MODE_NAMES[m];
+  if (m !== 'A') resize();
+  if (m === 'C' && palette.length) drawMesh(simT * 0.35);
+}
+document.getElementById('btnA').onclick = () => setMode('A');
+document.getElementById('btnB').onclick = () => setMode('B');
+document.getElementById('btnC').onclick = () => setMode('C');
+document.getElementById('spd').oninput = e => {
+  speed = +e.target.value;
+  document.getElementById('spdVal').textContent = speed.toFixed(1) + 'x';
+  fxA.style.setProperty('--speed', speed);
+};
+document.getElementById('blur').oninput = e => {
+  document.getElementById('blurVal').textContent = e.target.value + 'px';
+  fxA.style.setProperty('--blur', e.target.value + 'px');
+};
+document.getElementById('pauseBtn').onclick = function () {
+  paused = !paused;
+  this.textContent = paused ? '播放' : '暂停';
+  fxA.classList.toggle('paused', paused);
+};
+
+resize();
+loadCover(makeDefaultCover());
+</script>
+</body>
+</html>
