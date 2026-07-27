@@ -116,7 +116,7 @@
 <body>
 <div class="wrap">
   <h1>Fluid Background Lab</h1>
-  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3.4</div>
+  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3.5</div>
 
   <div class="card">
     <div class="card-header">
@@ -173,6 +173,7 @@
         <label>音频联动</label>
         <div style="display:flex; gap:8px; align-items:center;">
           <button class="btn" id="audioBtn">选择音乐</button>
+          <button class="btn" id="playBtn" style="display:none;">暂停音乐</button>
           <input type="file" id="audioFile" accept="audio/*" hidden>
           <div class="meter"><i id="lvlBar"></i></div>
         </div>
@@ -597,10 +598,13 @@ document.getElementById('audioFile').addEventListener('change', e => {
   audioEl.src = URL.createObjectURL(f);
   audioCtx.resume();
   audioEl.play();
-  document.getElementById('audioBtn').textContent = '暂停音乐';
+  document.getElementById('audioBtn').textContent = '换一首';
+  const pb = document.getElementById('playBtn');
+  pb.style.display = ''; pb.textContent = '暂停音乐';
 });
-document.getElementById('audioBtn').onclick = function () {
-  if (!audioEl.src) { document.getElementById('audioFile').click(); return; }
+/* 「选择音乐/换一首」永远打开文件选择器;播放/暂停是独立按钮 */
+document.getElementById('audioBtn').onclick = () => document.getElementById('audioFile').click();
+document.getElementById('playBtn').onclick = function () {
   if (audioEl.paused) { audioEl.play(); this.textContent = '暂停音乐'; }
   else { audioEl.pause(); this.textContent = '继续音乐'; }
 };
