@@ -91,13 +91,14 @@
   .btn:hover { background: #fafaf9; }
   .val { font-size: 11px; color: #999; }
   .skins { display: flex; gap: 10px; }
-  .skin-item { display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; }
+  .skin-item { cursor: pointer; }
   .skin {
     width: 40px; height: 40px; border-radius: 6px;
     border: 2px solid #e0e0de; background-size: cover; background-position: center;
+    transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1); /* 回弹曲线：悬停时"跳"一下 */
   }
+  .skin-item:hover .skin { transform: translateY(-5px) scale(1.1); }
   .skin.on { border-color: #333; }
-  .skin-item span { font-size: 10px; color: #aaa; }
   .meter { width: 60px; height: 6px; border: 1px solid #e0e0de; border-radius: 3px; overflow: hidden; background: #fafaf9; }
   .meter i { display: block; height: 100%; width: 0%; background: #333; transition: width 0.05s linear; }
 
@@ -115,7 +116,7 @@
 <body>
 <div class="wrap">
   <h1>Fluid Background Lab</h1>
-  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3.3</div>
+  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3.4</div>
 
   <div class="card">
     <div class="card-header">
@@ -523,18 +524,14 @@ stage.addEventListener('drop', e => {
   if (f && f.type.startsWith('image/')) { loadCover(URL.createObjectURL(f)); setSkin(-1); }
 });
 
-/* ---------- 内置封面（皮肤）切换 ---------- */
-const SKINS = [
-  { name: '初代渐变', src: makeDefaultCover() },
-  { name: '人文油画', src: DEFAULT_COVER },
-  { name: '克莱因之手', src: PIXEL_COVER },
-];
+/* ---------- 内置封面（皮肤）切换：仅缩略图预览,第二张(品牌油画)为默认 ---------- */
+const SKINS = [makeDefaultCover(), DEFAULT_COVER, PIXEL_COVER];
 const skinsEl = document.getElementById('skins');
-SKINS.forEach((s, i) => {
+SKINS.forEach((src, i) => {
   const d = document.createElement('div');
   d.className = 'skin-item';
-  d.innerHTML = `<div class="skin" style="background-image:url(${s.src})"></div><span>${s.name}</span>`;
-  d.onclick = () => { loadCover(s.src); setSkin(i); };
+  d.innerHTML = `<div class="skin" style="background-image:url(${src})"></div>`;
+  d.onclick = () => { loadCover(src); setSkin(i); };
   skinsEl.appendChild(d);
 });
 function setSkin(i) {
@@ -559,12 +556,30 @@ function setMode(m) {
 document.getElementById('btnA').onclick = () => setMode('A');
 document.getElementById('btnB').onclick = () => setMode('B');
 document.getElementById('btnC').onclick = () => setMode('C');
+/* ---------- 滑杆齿轮声：Apple Digital Crown 式的细微 tick ----------
+   1.9kHz 方波、18ms 指数衰减、音量 0.06,30ms 节流——快拖是密集的"嗒嗒嗒",慢拖是逐格的"嗒" */
+let tickCtx = null, lastTickAt = 0;
+function tick() {
+  const now = performance.now();
+  if (now - lastTickAt < 30) return;
+  lastTickAt = now;
+  if (!tickCtx) tickCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const t = tickCtx.currentTime;
+  const osc = tickCtx.createOscillator(), g = tickCtx.createGain();
+  osc.type = 'square'; osc.frequency.value = 1900;
+  g.gain.setValueAtTime(0.06, t);
+  g.gain.exponentialRampToValueAtTime(0.0005, t + 0.018);
+  osc.connect(g); g.connect(tickCtx.destination);
+  osc.start(t); osc.stop(t + 0.02);
+}
 document.getElementById('spd').oninput = e => {
+  tick();
   speed = +e.target.value;
   document.getElementById('spdVal').textContent = speed.toFixed(1) + 'x';
   fxA.style.setProperty('--speed', speed);
 };
 document.getElementById('blur').oninput = e => {
+  tick();
   document.getElementById('blurVal').textContent = e.target.value + 'px';
   fxA.style.setProperty('--blur', e.target.value + 'px');
 };
