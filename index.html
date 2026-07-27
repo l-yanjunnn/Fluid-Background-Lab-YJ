@@ -120,7 +120,7 @@
 <body>
 <div class="wrap">
   <h1>Fluid Background Lab</h1>
-  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v4.0</div>
+  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v4.1</div>
 
   <div class="card">
     <div class="card-header">
@@ -164,7 +164,7 @@
       <div class="ctrl">
         <label>操作</label>
         <div style="display:flex; gap:8px;">
-          <button class="btn" id="pauseBtn">暂停</button>
+          <button class="btn" id="pauseBtn" aria-pressed="false" aria-keyshortcuts="Space" title="空格键：暂停或继续动画与当前音乐">暂停音画</button>
           <button class="btn" id="fsBtn">全屏</button>
           <button class="btn" onclick="document.getElementById('file').click()">换封面</button>
           <input type="file" id="file" accept="image/*" hidden>
@@ -190,7 +190,7 @@
       <b>模式 A</b>：Apple Music 的真实思路 —— 封面图本身复制 4 层，放大、不同速度/方向旋转，整体高斯模糊 + 提饱和。颜色天然来自封面，永远和谐。<br>
       <b>模式 B</b>：通用图形学做法 —— 先对封面取主色，再用 GLSL 分形噪声做 domain warping（域扭曲），按噪声值混合色板。Stripe 官网渐变、很多可视化工具用的是这一路。<br>
       <b>模式 C</b>：网格渐变（Mesh Gradient）—— 4×4 控制点网格，每个点绑一个主色并按正弦轨迹漂移，GPU 在扭曲的网格上做平滑插值。iOS 18 SwiftUI 的 <b>MeshGradient</b> API 就是这个思路的官方实现。<br>
-      <b>音频联动</b>：可选一首本地音乐，也可试听浏览器实时合成的 92 BPM 生成式循环。<b>AnalyserNode</b> 精确读取 40–220 Hz 的鼓/贝斯能量，三种模式都会随音乐脉动 —— A 整体呼吸、B 扭曲加剧提亮、C 控制点摆幅变大。
+      <b>音频联动</b>：可选一首本地音乐，也可试听浏览器实时合成的 92 BPM 生成式循环。<b>AnalyserNode</b> 精确读取 40–220 Hz 的鼓/贝斯能量，三种模式都会随音乐脉动 —— A 整体呼吸、B 扭曲加剧提亮、C 控制点摆幅变大。点「暂停音画」或按空格键会同步暂停动画与当前音乐；恢复时只续播暂停前正在播放的音乐。
     </div>
   </div>
 
@@ -458,6 +458,7 @@ function drawMesh(t, amp) {
 const stage = document.getElementById('stage');
 const fxA = document.getElementById('fxA');
 let mode = 'A', paused = false, speed = 1, simT = 0, lastT = 0, currentSkin = 1;
+let masterPaused = false, masterToggleBusy = false, masterResumeTicket = null;
 let palette = [];
 function savePrefs() {
   try { localStorage.setItem('fluidlab-prefs', JSON.stringify({ mode, skin: currentSkin })); } catch (e) {}
@@ -467,7 +468,7 @@ function savePrefs() {
 let audioCtx = null, musicBus = null, sfxBus = null, masterGain = null, limiter = null;
 let analyser = null, freqData = null, mediaSourceNode = null, gearNoiseBuffer = null;
 let audioLevel = 0, activeAudioKind = 'none', audioBlobUrl = null, audioRequestToken = 0;
-let audioMessage = '等待选择声音', fileTrackName = '本地音乐';
+let audioMessage = '等待选择声音', fileTrackName = '本地音乐', audioPlayIntent = false;
 const audioEl = new Audio(); audioEl.loop = true;
 
 let demoBuffer = null, demoRenderPromise = null, demoSource = null;
@@ -653,16 +654,29 @@ function stopDemoSource(saveOffset) {
   demoPlaying = false;
 }
 
+function syncMasterUI() {
+  const pauseBtn = document.getElementById('pauseBtn');
+  pauseBtn.textContent = masterToggleBusy ? '正在继续…' : (masterPaused ? '继续音画' : '暂停音画');
+  pauseBtn.classList.toggle('on', masterPaused);
+  pauseBtn.disabled = masterToggleBusy;
+  pauseBtn.setAttribute('aria-pressed', String(masterPaused));
+  pauseBtn.setAttribute('aria-busy', String(masterToggleBusy));
+}
+
 function syncAudioUI() {
   const demoBtn = document.getElementById('demoBtn');
+  const audioBtn = document.getElementById('audioBtn');
   const playBtn = document.getElementById('playBtn');
   const status = document.getElementById('audioStatus');
-  demoBtn.disabled = demoRendering;
+  const transportLocked = masterPaused || masterToggleBusy;
+  demoBtn.disabled = demoRendering || transportLocked;
+  audioBtn.disabled = transportLocked;
+  playBtn.disabled = transportLocked;
   demoBtn.classList.toggle('on', activeAudioKind === 'demo');
   demoBtn.textContent = demoRendering ? '正在生成…' : (activeAudioKind === 'demo' ? '从头播放演示' : '试听演示音轨');
   playBtn.style.display = activeAudioKind === 'none' || demoRendering ? 'none' : '';
-  if (activeAudioKind === 'demo') playBtn.textContent = demoPlaying ? '暂停演示' : '继续演示';
-  else if (activeAudioKind === 'file') playBtn.textContent = audioEl.paused ? '继续音乐' : '暂停音乐';
+  playBtn.textContent = audioPlayIntent ? '暂停音乐' : '继续音乐';
+  playBtn.setAttribute('aria-pressed', String(audioPlayIntent));
   status.textContent = audioMessage;
 
   if (activeAudioKind === 'demo') {
@@ -675,12 +689,14 @@ function syncAudioUI() {
     document.getElementById('trackTitle').textContent = 'Sample Track';
     document.getElementById('trackMeta').textContent = 'FLUID LAB — Demo';
   }
+  syncMasterUI();
 }
 
 async function startDemo(reset) {
   const token = ++audioRequestToken;
   const ctx = ensureAudioEngine();
   const unlockPromise = resumeAudioEngine(); // 必须在点击手势仍有效时调用，Safari 才允许首次开声
+  audioPlayIntent = true;
   activeAudioKind = 'demo';
   audioEl.pause();
   if (audioBlobUrl) {
@@ -695,14 +711,14 @@ async function startDemo(reset) {
   syncAudioUI();
   try {
     await unlockPromise;
-    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    if (token !== audioRequestToken || activeAudioKind !== 'demo' || !audioPlayIntent || masterPaused) return;
     if (!demoBuffer) {
       if (!demoRenderPromise) {
         demoRenderPromise = renderDemoLoop(ctx.sampleRate).catch(err => { demoRenderPromise = null; throw err; });
       }
       demoBuffer = await demoRenderPromise;
     }
-    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    if (token !== audioRequestToken || activeAudioKind !== 'demo' || !audioPlayIntent || masterPaused) return;
     demoRendering = false;
     demoSource = ctx.createBufferSource();
     demoSource.buffer = demoBuffer;
@@ -715,11 +731,106 @@ async function startDemo(reset) {
     syncAudioUI();
   } catch (err) {
     if (token !== audioRequestToken) return;
+    audioPlayIntent = false;
     demoRendering = false;
     activeAudioKind = 'none';
     audioMessage = '演示音轨生成失败，请改用本地音乐';
     syncAudioUI();
     console.error(err);
+  }
+}
+
+async function startFilePlayback() {
+  const token = ++audioRequestToken;
+  audioPlayIntent = true;
+  syncAudioUI();
+  try {
+    await resumeAudioEngine();
+    if (token !== audioRequestToken || activeAudioKind !== 'file' || !audioPlayIntent || masterPaused) return false;
+    await audioEl.play();
+    if (token !== audioRequestToken || activeAudioKind !== 'file' || !audioPlayIntent || masterPaused) {
+      audioEl.pause();
+      return false;
+    }
+    audioMessage = `本地音乐 · ${fileTrackName}`;
+    syncAudioUI();
+    return true;
+  } catch (err) {
+    if (token !== audioRequestToken || !audioPlayIntent) return false;
+    audioPlayIntent = false;
+    audioMessage = '浏览器阻止了播放，请再次点击继续';
+    syncAudioUI();
+    console.error(err);
+    return false;
+  }
+}
+
+function pauseActiveAudio(origin) {
+  const hadIntent = audioPlayIntent || demoRendering || isActiveAudioPlaying();
+  audioPlayIntent = false;
+  ++audioRequestToken;
+  if (activeAudioKind === 'demo') {
+    const wasPlaying = demoPlaying;
+    stopDemoSource(wasPlaying);
+    demoRendering = false;
+    if (hadIntent) {
+      audioMessage = origin === 'master' ? '程序化音轨 · 随音画暂停' : '程序化音轨已暂停';
+    }
+  } else if (activeAudioKind === 'file') {
+    audioEl.pause();
+    if (hadIntent) {
+      audioMessage = origin === 'master'
+        ? `${fileTrackName} · 随音画暂停`
+        : `${fileTrackName} · 已暂停`;
+    }
+  }
+  syncAudioUI();
+}
+
+async function resumeActiveAudio() {
+  if (activeAudioKind === 'demo') return startDemo(false);
+  if (activeAudioKind === 'file') return startFilePlayback();
+  return false;
+}
+
+function setVisualPaused(next) {
+  paused = next;
+  fxA.classList.toggle('paused', paused);
+}
+
+async function toggleMasterPlayback() {
+  if (masterToggleBusy) return;
+  if (!masterPaused) {
+    masterResumeTicket = (audioPlayIntent || demoRendering || isActiveAudioPlaying())
+      ? { kind: activeAudioKind }
+      : null;
+    masterPaused = true;
+    setVisualPaused(true);
+    if (masterResumeTicket) pauseActiveAudio('master');
+    else syncAudioUI();
+    return;
+  }
+
+  const ticket = masterResumeTicket;
+  masterResumeTicket = null;
+  masterPaused = false;
+  setVisualPaused(false);
+  if (!ticket || ticket.kind !== activeAudioKind) {
+    syncAudioUI();
+    return;
+  }
+
+  masterToggleBusy = true;
+  syncAudioUI();
+  try {
+    await resumeActiveAudio();
+  } catch (err) {
+    audioPlayIntent = false;
+    audioMessage = '音乐未能恢复，请点击继续音乐';
+    console.error(err);
+  } finally {
+    masterToggleBusy = false;
+    syncAudioUI();
   }
 }
 
@@ -760,9 +871,11 @@ addEventListener('resize', resize);
 function frame(t) {
   const dt = lastT ? (t - lastT) / 1000 : 0;
   lastT = t;
-  if (!paused) simT += dt * speed;
-  updateAudioLevel();
-  if (mode === 'A')
+  if (!paused) {
+    simT += dt * speed;
+    updateAudioLevel();
+  }
+  if (mode === 'A' && !paused)
     fxA.style.transform = audioLevel > 0.005
       ? `scale(${(1.25 + 0.12 * audioLevel).toFixed(4)}) translateZ(0)` : '';
   if (mode === 'B' && !paused) {
@@ -893,28 +1006,27 @@ const audioFileInput = document.getElementById('audioFile');
 audioFileInput.addEventListener('change', async e => {
   const f = e.target.files[0];
   if (!f) return;
-  const token = ++audioRequestToken;
+  audioPlayIntent = false;
+  ++audioRequestToken;
   stopDemoSource(false);
   demoRendering = false;
   activeAudioKind = 'file';
   fileTrackName = f.name.replace(/\.[^.]+$/, '') || '本地音乐';
+  audioEl.pause();
+  if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
+  audioBlobUrl = URL.createObjectURL(f);
+  audioEl.src = audioBlobUrl;
+  audioEl.load();
+  document.getElementById('audioBtn').textContent = '换一首';
   audioMessage = `正在载入 · ${fileTrackName}`;
-  syncAudioUI();
   try {
-    await resumeAudioEngine();
-    if (token !== audioRequestToken) return;
-    audioEl.pause();
-    if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
-    audioBlobUrl = URL.createObjectURL(f);
-    audioEl.src = audioBlobUrl;
-    audioEl.load();
-    await audioEl.play();
-    if (token !== audioRequestToken) return;
-    audioMessage = `本地音乐 · ${fileTrackName}`;
-    document.getElementById('audioBtn').textContent = '换一首';
-  } catch (err) {
-    if (token === audioRequestToken) audioMessage = '音乐未能播放，请点击继续或换一首';
-    console.error(err);
+    if (masterPaused || masterToggleBusy) {
+      masterResumeTicket = null;
+      audioMessage = `${fileTrackName} · 已载入，音画暂停中`;
+      syncAudioUI();
+    } else {
+      await startFilePlayback();
+    }
   } finally {
     e.target.value = ''; // 允许再次选择同一个文件
     syncAudioUI();
@@ -922,57 +1034,55 @@ audioFileInput.addEventListener('change', async e => {
 });
 /* 「选择音乐/换一首」永远打开文件选择器;播放/暂停是独立按钮 */
 document.getElementById('audioBtn').onclick = () => audioFileInput.click();
-document.getElementById('demoBtn').onclick = () => startDemo(true);
+document.getElementById('demoBtn').onclick = () => {
+  if (!masterPaused && !masterToggleBusy) startDemo(true);
+};
 document.getElementById('playBtn').onclick = async function () {
-  if (activeAudioKind === 'demo') {
-    if (demoPlaying) {
-      ++audioRequestToken;
-      stopDemoSource(true);
-      audioMessage = '程序化音轨已暂停';
-      syncAudioUI();
-    } else await startDemo(false);
-    return;
-  }
-  if (activeAudioKind === 'file') {
-    if (audioEl.paused) {
-      try {
-        await resumeAudioEngine();
-        await audioEl.play();
-        audioMessage = `本地音乐 · ${fileTrackName}`;
-      } catch (err) {
-        audioMessage = '浏览器阻止了播放，请再次点击继续';
-        console.error(err);
-      }
-    } else audioEl.pause();
-    syncAudioUI();
-  }
+  if (masterPaused || masterToggleBusy) return;
+  if (audioPlayIntent || isActiveAudioPlaying()) pauseActiveAudio('manual');
+  else await resumeActiveAudio();
 };
 audioEl.addEventListener('play', () => {
-  if (activeAudioKind === 'file') { audioMessage = `本地音乐 · ${fileTrackName}`; syncAudioUI(); }
+  if (activeAudioKind !== 'file') return;
+  if (!audioPlayIntent || masterPaused) {
+    audioEl.pause();
+    return;
+  }
+  audioMessage = `本地音乐 · ${fileTrackName}`;
+  syncAudioUI();
 });
 audioEl.addEventListener('pause', () => {
-  if (activeAudioKind === 'file') { audioMessage = `${fileTrackName} · 已暂停`; syncAudioUI(); }
+  if (activeAudioKind === 'file' && !audioPlayIntent) {
+    if (!audioMessage.includes('已载入')) {
+      audioMessage = masterPaused && masterResumeTicket
+        ? `${fileTrackName} · 随音画暂停`
+        : `${fileTrackName} · 已暂停`;
+    }
+    syncAudioUI();
+  }
 });
 audioEl.addEventListener('error', () => {
-  if (activeAudioKind === 'file') { audioMessage = '音频文件无法解码，请换一首'; syncAudioUI(); }
+  if (activeAudioKind === 'file') {
+    audioPlayIntent = false;
+    audioMessage = '音频文件无法解码，请换一首';
+    syncAudioUI();
+  }
 });
 window.addEventListener('beforeunload', () => { if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl); });
-document.getElementById('pauseBtn').onclick = function () {
-  paused = !paused;
-  this.textContent = paused ? '播放' : '暂停';
-  fxA.classList.toggle('paused', paused);
-};
+document.getElementById('pauseBtn').onclick = () => toggleMasterPlayback();
 
 /* ---------- 全屏沉浸 ---------- */
 document.getElementById('fsBtn').onclick = () => stage.requestFullscreen();
 document.addEventListener('fullscreenchange', resize);
 
-/* ---------- 空格 = 暂停/继续(全体人类的肌肉记忆) ---------- */
+/* ---------- 空格 = 主暂停；与按钮共用状态机，交互控件内不劫持 ---------- */
 document.addEventListener('keydown', e => {
-  if (e.code === 'Space' && !/INPUT|BUTTON|SELECT|TEXTAREA/.test(e.target.tagName)) {
-    e.preventDefault();
-    document.getElementById('pauseBtn').click();
-  }
+  if (e.code !== 'Space' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const interactive = e.target.closest?.('input,button,select,textarea,a,[contenteditable="true"]');
+  if (interactive || e.target.isContentEditable) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  toggleMasterPlayback();
 });
 
 /* ---------- 启动:恢复上次的皮肤与模式偏好 ---------- */

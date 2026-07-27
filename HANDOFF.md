@@ -10,12 +10,12 @@
 - **在线版**:https://l-yanjunnn.github.io/Fluid-Background-Lab-YJ/ (GitHub Pages,push 即自动部署,约 1 分钟生效;大陆不挂梯子可达性不稳定,分享国内朋友可考虑 surge)
 - **gh 身份**:`gh auth status` 显示旧标签 lyanjunnn-star,实际 token 是正主 l-yanjunnn(`gh api user` 可验证),直接用即可
 
-## 当前版本:v4.0(2026-07-27)
+## 当前版本:v4.1(2026-07-27)
 
 | 文件 | 内容 |
 |---|---|
-| `index.html` | 主页:三种模式 + 本地/生成式音频联动 + 三层机械齿轮声,全部逻辑内联 |
-| `gooey.html` | 粘液/Metaball 实验页 + 同源音频联动 + 响应式设计坐标缩放 |
+| `index.html` | 主页:三种模式 + 本地/生成式音频联动 + 三层机械齿轮声 + 音画主暂停,全部逻辑内联 |
+| `gooey.html` | 粘液/Metaball 实验页 + 同源音频联动 + 响应式设计坐标缩放 + 音画主暂停 |
 | `README.md` | 面向公众的原理讲解(中文) |
 | `assets/` | README 用截图 |
 
@@ -25,12 +25,14 @@
 - **模式 B 噪声着色器**:WebGL fragment shader,GLSL simplex fbm + domain warping;质感参数:3 层 octave、uv×0.8(层数/频率调高会变大理石纹)
 - **模式 C 网格渐变**:4×4 控制点正弦漂移,JS 每帧细分插值(每格 14×14 + smoothstep),WebGL 顶点色;同 iOS 18 MeshGradient 思路
 - **取色**:封面缩到 48×48 → k-means 聚 5 类 → 按"饱和度×√占比"排序 → 提饱和压亮度
-- **音频联动**:AnalyserNode 取低频(bins 1-12)能量,快起慢落平滑(0.35/0.08),驱动 A 缩放呼吸 / B shader `u_audio` / C 摆幅
+- **音频联动**:AnalyserNode 按实际采样率精确换算 40–220 Hz 能量,快起慢落平滑(0.35/0.08),驱动 A 缩放呼吸 / B shader `u_audio` / C 摆幅
+- **主暂停**:「暂停音画」与空格共用状态机,冻结视觉并在音源层暂停当前音乐;恢复票据只续播暂停前有播放意图的音源
 
 ## 版本史
 
 - v1 模式 A+B(scratchpad 时期) → v2 补模式 C、开源建仓 → v3 模式 C 提速修正 + 音频联动 + Gooey Lab → v3.1 修模式 C 音频黑边 → v3.2 品牌默认封面(Lovart 抽象油画 base64 内嵌;取色实测五色:#14215d 普鲁士蓝/#e0a55c 暖金/#bf560a 赭石/#273470 蓝紫/#926b83 雾紫——**这就是个人品牌色板 v1**;1024px 原图存 assets/brand-cover.jpg) → v3.3 内置封面切换(三皮肤:初代渐变=程序化canvas / 人文油画=默认 / 克莱因之手=Lovart像素光标,原图 assets/skin-pixel-cursor.png;上传自定义封面时皮肤选中态清除) → v3.4 皮肤纯缩略图(去文字命名)+ 悬停回弹动画(cubic-bezier 过冲曲线)+ 滑杆 Apple 齿轮声(Web Audio 1.9kHz 方波 18ms 衰减、30ms 节流,首次拖动才创建 AudioContext) → v3.5 换音乐入口(「选择音乐」恒开文件选择器、载入后变「换一首」,播放/暂停独立成钮) → v3.6 全屏沉浸按钮(stage.requestFullscreen + :fullscreen CSS)+ 空格暂停(input/button 聚焦时不劫持)+ localStorage 记住皮肤与模式(键 fluidlab-prefs;自定义上传封面 skin=-1 不持久化,恢复时回落默认油画)
 - v4.0「声音与质感」:全页统一单一 AudioContext;Analyser 改为 fftSize=2048 并按采样率精确读取 40–220 Hz RMS;滑杆声重制为棘轮噪声+低沉机芯+簧片余振三层合成(SFX 绕过 analyser);内置 92 BPM / 4 小节程序化演示音轨(OfflineAudioContext 合成 pad+bass+鼓组,AudioBuffer 循环,零文件零版权);Gooey Lab 接入同一套本地/演示音源,8 球按不同增益随低频胀缩;漂移外层与脉动内层分离,960×540 设计坐标整体响应式缩放,最大音频缩放锁死 1.28
+- v4.1「统一暂停」:主页与 Gooey 页都加入「暂停音画」主控,空格键调用同一状态机;主暂停同步冻结 CSS/rAF 视觉与当前音源,演示音轨保存循环 offset,恢复时只续播暂停前正在播放或正在启动的音源;独立音乐暂停状态不被改写;主暂停期间锁定音源控件;补 `e.repeat`/可编辑区/修饰键守卫,并用播放意图 + `audioRequestToken` 阻止异步生成或 `play()` 在暂停后漏音
 
 ## 已知坑(改动前必读)
 
@@ -41,10 +43,11 @@
 5. **本地测试必须起服务器**:Playwright 拦 file:// 协议,`python3 -m http.server 8743`,curl 验证记得 `--noproxy '*'`
 6. **音频图只建一次**:`createMediaElementSource(audioEl)` 对同一元素只能创建一次;本地音乐/演示音轨统一进 `musicBus → analyser`,机械 tick 进 `sfxBus` 绕过 analyser。切音源必须递增 `audioRequestToken`,否则离线合成完成后可能盖过用户刚选的本地音乐
 7. **Gooey 边界**:固定 960×540 设计坐标后整体缩放,不要再把百分比定位和固定 px 位移分开改。音频缩放上限 1.28;SVG filter 工作区已扩到 x=-20%/y=-25%/w=140%/h=150%;黏度上限 24 是为保住最小半径 30px 的圆
+8. **统一暂停状态机**:不要用 `audioCtx.suspend()` 做主暂停——它会连机械 SFX 一起停,且滑杆触发 `resume()` 后可能让音乐意外复播。应在 AudioBufferSource/HTMLAudioElement 层暂停;`masterResumeTicket` 只记录暂停前有播放意图的当前音源;所有异步启动在 `await` 后检查 `audioRequestToken` + `audioPlayIntent` + 当前音源,换源/暂停先递增 token。Gooey 需同时冻结 `.ball-path` 的 CSS 漂移和 rAF 写入的 pulse,主页模式 A 也必须在暂停时停止低频 transform 更新
 
 ## 固定工作流(沿用沃林工具惯例)
 
-改动 → 本地起服务器 Playwright 自测(含截图目检) → commit(中文信息,注明版本号) → push(Pages 自动部署) → curl 线上版本号确认生效 → 版本号写进页面 subtitle(v3.1 → v3.2 → …)
+改动 → 两页 subtitle 同步升版 → 本地起服务器 Playwright 自测(含截图目检) → commit(中文信息,注明版本号) → push(Pages 自动部署) → 等 Pages build 状态为 built → curl 带 cache-bust 分别确认 `index.html`/`gooey.html` 线上版本号
 
 ## 待办(下一代迭代)
 
@@ -53,6 +56,7 @@
 - ✅ 机械齿轮声重制
 - ✅ 内置生成式演示音轨
 - ✅ Gooey 页音频联动与响应式边界修正
+- ✅ v4.1 主页/Gooey 音画主暂停与空格键统一
 
 ### 后续待办
 
@@ -61,7 +65,7 @@
 6. **封装成音乐播放器**(方向已讨论,2026-07-27;用户已确认歌单需求):**歌单导入 + 可视列表切换**(多选/File System Access API 读文件夹 → 队列 UI,点选切歌、上一首/下一首)+ 手写 ID3 解析读内嵌封面(APIC 帧)→ 每首歌自动用自己的封面驱动取色和视觉,切歌换氛围;形态优先 PWA,进阶 Tauri/原生壳。**限制**:浏览器读不了音频 CD(平台级,无解),用户须先抓轨成文件。**IP 红线**:绝不内置分发受版权保护的音乐,只播用户本地文件
 7. **宣传推广**(讨论中,分工已定):录制演示视频分享工具与创作初衷,引流 GitHub。**混合工作流**——Claude 负责确定性环节(分镜脚本 / Playwright 自动驱动页面录素材 / ffmpeg 切片段 / 生成 SRT 字幕),用户在剪映(CapCut)可视化时间线做最终创意剪辑。Claude 驱动不了剪映 GUI,不承诺此项。IP 原则:配乐须无版权风险
 8. **移动端适配**(用户确认入列):触屏拖封面、竖屏布局、控件加大。**触觉反馈调研结论(2026-07-27)**:齿轮声联动手机震动——Android 网页可用 `navigator.vibrate()`;**iOS Safari 无任何网页振动/触觉 API**(Apple 从未开放),iOS 触觉(UIImpactFeedbackGenerator/Core Haptics)只有原生 App 或 Capacitor 类原生壳能调——此需求天然指向播放器的原生壳形态(待办④进阶路线)
-9. **键盘切模式快捷键**(空格暂停已在 v3.6 落地;模式切换键位用户尚未想好交互,待定)
+9. **键盘切模式快捷键**(空格主暂停已在 v4.1 完成:同步动效+当前音频,交互控件/可编辑区不劫持且忽略长按 repeat;模式切换键位用户尚未想好交互,待定)
 10. **优化候选池**(未排期):prefers-reduced-motion 无障碍降级
 11. 用户可能有新想法待讨论(其本人预告)
 12. **全屏播放 UI 的 Apple Music 化**(用户点名,附参考截图 2026-07-27):对标 Apple Music 全屏播放页——

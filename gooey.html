@@ -44,6 +44,7 @@
     position: absolute; width: var(--size); height: var(--size);
     animation: float ease-in-out infinite alternate;
   }
+  .paused .ball-path { animation-play-state: paused; }
   .ball-core {
     width: 100%; height: 100%; border-radius: 50%;
     transform: scale(var(--pulse, 1)); transform-origin: center;
@@ -96,7 +97,7 @@
 
 <div class="wrap">
   <h1>Gooey Lab</h1>
-  <div class="subtitle">粘液 / METABALL 效果 · 模糊 + ALPHA 阈值化 + 音频联动 · v4.0</div>
+  <div class="subtitle">粘液 / METABALL 效果 · 模糊 + ALPHA 阈值化 + 音频联动 · v4.1</div>
 
   <div class="card">
     <div class="card-header">
@@ -114,6 +115,7 @@
       <div class="ctrl">
         <label>操作</label>
         <div style="display:flex; gap:8px;">
+          <button class="btn" id="pauseBtn" aria-pressed="false" aria-keyshortcuts="Space" title="空格键：暂停或继续动画与当前音乐">暂停音画</button>
           <button class="btn" id="toggleBtn">关掉滤镜看原形</button>
         </div>
       </div>
@@ -135,7 +137,7 @@
       <b>硬阈值</b>：叠加超过半透明的地方变成实心，不够的地方彻底消失。于是"模糊的重叠区"变成了"实心的连接颈"，两个圆看起来就像液滴一样黏住、融合、再分开。<br>
       <b>点「关掉滤镜看原形」</b>就能看穿魔术：底下只是几个匀速漂浮的普通圆。CSS 极简版同理：父元素
       <code>filter: contrast(20)</code> + 子元素 <code>filter: blur(10px)</code>。这是「廉价操作的组合产生复杂观感」家族的又一成员——和 Apple Music 背景（旋转+模糊）是同一个哲学。<br>
-      <b>音频联动</b>：本地音乐或内置生成式音轨进入同一条低频分析管线；40–220 Hz 的鼓和贝斯会让各个圆以不同幅度胀缩，连接颈随之拉伸、断裂、再融合。关掉滤镜后仍能直接看到这些圆在“呼吸”。
+      <b>音频联动</b>：本地音乐或内置生成式音轨进入同一条低频分析管线；40–220 Hz 的鼓和贝斯会让各个圆以不同幅度胀缩，连接颈随之拉伸、断裂、再融合。关掉滤镜后仍能直接看到这些圆在“呼吸”。点「暂停音画」或按空格键会同步冻结漂移、脉动与当前音乐；恢复时只续播暂停前正在播放的音乐。
     </div>
   </div>
 
@@ -190,11 +192,13 @@ document.getElementById('toggleBtn').onclick = function () {
   document.getElementById('stateTag').textContent = gooOn ? '滤镜开启' : '滤镜关闭 · 原形毕露';
 };
 
+let scenePaused = false, masterPaused = false, masterToggleBusy = false, masterResumeTicket = null;
+
 /* ================= 单一 Web Audio 引擎 ================= */
 let audioCtx = null, musicBus = null, sfxBus = null, masterGain = null, limiter = null;
 let analyser = null, freqData = null, mediaSourceNode = null, gearNoiseBuffer = null;
 let audioLevel = 0, activeAudioKind = 'none', audioBlobUrl = null, audioRequestToken = 0;
-let audioMessage = '等待选择声音', fileTrackName = '本地音乐';
+let audioMessage = '等待选择声音', fileTrackName = '本地音乐', audioPlayIntent = false;
 const audioEl = new Audio(); audioEl.loop = true;
 
 let demoBuffer = null, demoRenderPromise = null, demoSource = null;
@@ -363,16 +367,30 @@ function stopDemoSource(saveOffset) {
   demoSource = null; demoPlaying = false;
 }
 
+function syncMasterUI() {
+  const pauseBtn = document.getElementById('pauseBtn');
+  pauseBtn.textContent = masterToggleBusy ? '正在继续…' : (masterPaused ? '继续音画' : '暂停音画');
+  pauseBtn.classList.toggle('on', masterPaused);
+  pauseBtn.disabled = masterToggleBusy;
+  pauseBtn.setAttribute('aria-pressed', String(masterPaused));
+  pauseBtn.setAttribute('aria-busy', String(masterToggleBusy));
+}
+
 function syncAudioUI() {
   const demoBtn = document.getElementById('demoBtn');
+  const audioBtn = document.getElementById('audioBtn');
   const playBtn = document.getElementById('playBtn');
-  demoBtn.disabled = demoRendering;
+  const transportLocked = masterPaused || masterToggleBusy;
+  demoBtn.disabled = demoRendering || transportLocked;
+  audioBtn.disabled = transportLocked;
+  playBtn.disabled = transportLocked;
   demoBtn.classList.toggle('on', activeAudioKind === 'demo');
   demoBtn.textContent = demoRendering ? '正在生成…' : (activeAudioKind === 'demo' ? '从头播放演示' : '试听演示音轨');
   playBtn.style.display = activeAudioKind === 'none' || demoRendering ? 'none' : '';
-  if (activeAudioKind === 'demo') playBtn.textContent = demoPlaying ? '暂停演示' : '继续演示';
-  else if (activeAudioKind === 'file') playBtn.textContent = audioEl.paused ? '继续音乐' : '暂停音乐';
+  playBtn.textContent = audioPlayIntent ? '暂停音乐' : '继续音乐';
+  playBtn.setAttribute('aria-pressed', String(audioPlayIntent));
   document.getElementById('audioStatus').textContent = audioMessage;
+  syncMasterUI();
 }
 
 async function startDemo(reset) {
@@ -380,6 +398,7 @@ async function startDemo(reset) {
   const ctx = ensureAudioEngine();
   activeAudioKind = 'demo';
   const unlockPromise = resumeAudioEngine(); // 必须在点击手势仍有效时调用，Safari 才允许首次开声
+  audioPlayIntent = true;
   audioEl.pause();
   if (audioBlobUrl) {
     audioEl.removeAttribute('src'); audioEl.load();
@@ -393,12 +412,12 @@ async function startDemo(reset) {
   syncAudioUI();
   try {
     await unlockPromise;
-    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    if (token !== audioRequestToken || activeAudioKind !== 'demo' || !audioPlayIntent || masterPaused) return;
     if (!demoBuffer) {
       if (!demoRenderPromise) demoRenderPromise = renderDemoLoop(ctx.sampleRate).catch(err => { demoRenderPromise = null; throw err; });
       demoBuffer = await demoRenderPromise;
     }
-    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    if (token !== audioRequestToken || activeAudioKind !== 'demo' || !audioPlayIntent || masterPaused) return;
     demoRendering = false;
     demoSource = ctx.createBufferSource();
     demoSource.buffer = demoBuffer; demoSource.loop = true; demoSource.connect(musicBus);
@@ -409,9 +428,104 @@ async function startDemo(reset) {
     syncAudioUI();
   } catch (err) {
     if (token !== audioRequestToken) return;
+    audioPlayIntent = false;
     demoRendering = false; activeAudioKind = 'none';
     audioMessage = '演示音轨生成失败，请改用本地音乐';
     syncAudioUI(); console.error(err);
+  }
+}
+
+async function startFilePlayback() {
+  const token = ++audioRequestToken;
+  audioPlayIntent = true;
+  syncAudioUI();
+  try {
+    await resumeAudioEngine();
+    if (token !== audioRequestToken || activeAudioKind !== 'file' || !audioPlayIntent || masterPaused) return false;
+    await audioEl.play();
+    if (token !== audioRequestToken || activeAudioKind !== 'file' || !audioPlayIntent || masterPaused) {
+      audioEl.pause();
+      return false;
+    }
+    audioMessage = `本地音乐 · ${fileTrackName}`;
+    syncAudioUI();
+    return true;
+  } catch (err) {
+    if (token !== audioRequestToken || !audioPlayIntent) return false;
+    audioPlayIntent = false;
+    audioMessage = '浏览器阻止了播放，请再次点击继续';
+    syncAudioUI();
+    console.error(err);
+    return false;
+  }
+}
+
+function pauseActiveAudio(origin) {
+  const hadIntent = audioPlayIntent || demoRendering || isActiveAudioPlaying();
+  audioPlayIntent = false;
+  ++audioRequestToken;
+  if (activeAudioKind === 'demo') {
+    const wasPlaying = demoPlaying;
+    stopDemoSource(wasPlaying);
+    demoRendering = false;
+    if (hadIntent) {
+      audioMessage = origin === 'master' ? '程序化音轨 · 随音画暂停' : '程序化音轨已暂停';
+    }
+  } else if (activeAudioKind === 'file') {
+    audioEl.pause();
+    if (hadIntent) {
+      audioMessage = origin === 'master'
+        ? `${fileTrackName} · 随音画暂停`
+        : `${fileTrackName} · 已暂停`;
+    }
+  }
+  syncAudioUI();
+}
+
+async function resumeActiveAudio() {
+  if (activeAudioKind === 'demo') return startDemo(false);
+  if (activeAudioKind === 'file') return startFilePlayback();
+  return false;
+}
+
+function setVisualPaused(next) {
+  scenePaused = next;
+  gooGroup.classList.toggle('paused', scenePaused);
+}
+
+async function toggleMasterPlayback() {
+  if (masterToggleBusy) return;
+  if (!masterPaused) {
+    masterResumeTicket = (audioPlayIntent || demoRendering || isActiveAudioPlaying())
+      ? { kind: activeAudioKind }
+      : null;
+    masterPaused = true;
+    setVisualPaused(true);
+    if (masterResumeTicket) pauseActiveAudio('master');
+    else syncAudioUI();
+    return;
+  }
+
+  const ticket = masterResumeTicket;
+  masterResumeTicket = null;
+  masterPaused = false;
+  setVisualPaused(false);
+  if (!ticket || ticket.kind !== activeAudioKind) {
+    syncAudioUI();
+    return;
+  }
+
+  masterToggleBusy = true;
+  syncAudioUI();
+  try {
+    await resumeActiveAudio();
+  } catch (err) {
+    audioPlayIntent = false;
+    audioMessage = '音乐未能恢复，请点击继续音乐';
+    console.error(err);
+  } finally {
+    masterToggleBusy = false;
+    syncAudioUI();
   }
 }
 
@@ -470,66 +584,86 @@ const audioFileInput = document.getElementById('audioFile');
 audioFileInput.addEventListener('change', async e => {
   const f = e.target.files[0];
   if (!f) return;
-  const token = ++audioRequestToken;
+  audioPlayIntent = false;
+  ++audioRequestToken;
   stopDemoSource(false); demoRendering = false; activeAudioKind = 'file';
   fileTrackName = f.name.replace(/\.[^.]+$/, '') || '本地音乐';
-  audioMessage = `正在载入 · ${fileTrackName}`; syncAudioUI();
+  audioEl.pause();
+  if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
+  audioBlobUrl = URL.createObjectURL(f);
+  audioEl.src = audioBlobUrl; audioEl.load();
+  document.getElementById('audioBtn').textContent = '换一首';
+  audioMessage = `正在载入 · ${fileTrackName}`;
   try {
-    await resumeAudioEngine();
-    if (token !== audioRequestToken) return;
-    audioEl.pause();
-    if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
-    audioBlobUrl = URL.createObjectURL(f);
-    audioEl.src = audioBlobUrl; audioEl.load();
-    await audioEl.play();
-    if (token !== audioRequestToken) return;
-    audioMessage = `本地音乐 · ${fileTrackName}`;
-    document.getElementById('audioBtn').textContent = '换一首';
-  } catch (err) {
-    if (token === audioRequestToken) audioMessage = '音乐未能播放，请点击继续或换一首';
-    console.error(err);
+    if (masterPaused || masterToggleBusy) {
+      masterResumeTicket = null;
+      audioMessage = `${fileTrackName} · 已载入，音画暂停中`;
+      syncAudioUI();
+    } else {
+      await startFilePlayback();
+    }
   } finally {
     e.target.value = ''; syncAudioUI();
   }
 });
 document.getElementById('audioBtn').onclick = () => audioFileInput.click();
-document.getElementById('demoBtn').onclick = () => startDemo(true);
+document.getElementById('demoBtn').onclick = () => {
+  if (!masterPaused && !masterToggleBusy) startDemo(true);
+};
 document.getElementById('playBtn').onclick = async function () {
-  if (activeAudioKind === 'demo') {
-    if (demoPlaying) {
-      ++audioRequestToken; stopDemoSource(true);
-      audioMessage = '程序化音轨已暂停'; syncAudioUI();
-    } else await startDemo(false);
-    return;
-  }
-  if (activeAudioKind === 'file') {
-    if (audioEl.paused) {
-      try { await resumeAudioEngine(); await audioEl.play(); audioMessage = `本地音乐 · ${fileTrackName}`; }
-      catch (err) { audioMessage = '浏览器阻止了播放，请再次点击继续'; console.error(err); }
-    } else audioEl.pause();
-    syncAudioUI();
-  }
+  if (masterPaused || masterToggleBusy) return;
+  if (audioPlayIntent || isActiveAudioPlaying()) pauseActiveAudio('manual');
+  else await resumeActiveAudio();
 };
 audioEl.addEventListener('play', () => {
-  if (activeAudioKind === 'file') { audioMessage = `本地音乐 · ${fileTrackName}`; syncAudioUI(); }
+  if (activeAudioKind !== 'file') return;
+  if (!audioPlayIntent || masterPaused) {
+    audioEl.pause();
+    return;
+  }
+  audioMessage = `本地音乐 · ${fileTrackName}`;
+  syncAudioUI();
 });
 audioEl.addEventListener('pause', () => {
-  if (activeAudioKind === 'file') { audioMessage = `${fileTrackName} · 已暂停`; syncAudioUI(); }
+  if (activeAudioKind === 'file' && !audioPlayIntent) {
+    if (!audioMessage.includes('已载入')) {
+      audioMessage = masterPaused && masterResumeTicket
+        ? `${fileTrackName} · 随音画暂停`
+        : `${fileTrackName} · 已暂停`;
+    }
+    syncAudioUI();
+  }
 });
 audioEl.addEventListener('error', () => {
-  if (activeAudioKind === 'file') { audioMessage = '音频文件无法解码，请换一首'; syncAudioUI(); }
+  if (activeAudioKind === 'file') {
+    audioPlayIntent = false;
+    audioMessage = '音频文件无法解码，请换一首';
+    syncAudioUI();
+  }
 });
 window.addEventListener('beforeunload', () => { if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl); });
+document.getElementById('pauseBtn').onclick = () => toggleMasterPlayback();
+
+document.addEventListener('keydown', e => {
+  if (e.code !== 'Space' || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const interactive = e.target.closest?.('input,button,select,textarea,a,[contenteditable="true"]');
+  if (interactive || e.target.isContentEditable) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  toggleMasterPlayback();
+});
 
 /* 每个圆使用略不同的增益，最大缩放严格限制为 1.28。 */
 function animateGoo(t) {
-  updateAudioLevel();
-  ballCores.forEach((ball, i) => {
-    const gain = +ball.dataset.gain;
-    const ripple = 0.94 + 0.06 * Math.sin(t * 0.006 + i * 1.7);
-    const pulse = 1 + Math.min(0.28, audioLevel * 0.28 * gain * ripple);
-    ball.style.setProperty('--pulse', pulse.toFixed(4));
-  });
+  if (!scenePaused) {
+    updateAudioLevel();
+    ballCores.forEach((ball, i) => {
+      const gain = +ball.dataset.gain;
+      const ripple = 0.94 + 0.06 * Math.sin(t * 0.006 + i * 1.7);
+      const pulse = 1 + Math.min(0.28, audioLevel * 0.28 * gain * ripple);
+      ball.style.setProperty('--pulse', pulse.toFixed(4));
+    });
+  }
   requestAnimationFrame(animateGoo);
 }
 requestAnimationFrame(animateGoo);
