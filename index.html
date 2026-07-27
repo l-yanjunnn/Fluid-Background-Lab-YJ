@@ -90,6 +90,8 @@
     border: 1px solid #e0e0de; border-radius: 6px; padding: 8px 14px; cursor: pointer;
   }
   .btn:hover { background: #fafaf9; }
+  .btn.on { color: #fff; background: #333; border-color: #333; }
+  .btn:disabled { opacity: 0.55; cursor: wait; }
   .val { font-size: 11px; color: #999; }
   .skins { display: flex; gap: 10px; }
   .skin-item { cursor: pointer; }
@@ -102,6 +104,7 @@
   .skin.on { border-color: #333; }
   .meter { width: 60px; height: 6px; border: 1px solid #e0e0de; border-radius: 3px; overflow: hidden; background: #fafaf9; }
   .meter i { display: block; height: 100%; width: 0%; background: #333; transition: width 0.05s linear; }
+  .audio-status { min-width: 138px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* ---------- 取色结果 ---------- */
   .palette { padding: 20px 24px; display: flex; gap: 12px; flex-wrap: wrap; }
@@ -117,7 +120,7 @@
 <body>
 <div class="wrap">
   <h1>Fluid Background Lab</h1>
-  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3.6</div>
+  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v4.0</div>
 
   <div class="card">
     <div class="card-header">
@@ -136,8 +139,8 @@
       <canvas id="meshc"></canvas>
       <div class="np">
         <img id="npArt" alt="">
-        <div class="t1">Sample Track</div>
-        <div class="t2">FLUID LAB — Demo</div>
+        <div class="t1" id="trackTitle">Sample Track</div>
+        <div class="t2" id="trackMeta">FLUID LAB — Demo</div>
         <div class="bar"><i></i></div>
       </div>
     </div>
@@ -174,18 +177,20 @@
       <div class="ctrl">
         <label>音频联动</label>
         <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn" id="demoBtn">试听演示音轨</button>
           <button class="btn" id="audioBtn">选择音乐</button>
           <button class="btn" id="playBtn" style="display:none;">暂停音乐</button>
           <input type="file" id="audioFile" accept="audio/*" hidden>
-          <div class="meter"><i id="lvlBar"></i></div>
+          <div class="meter" role="meter" aria-label="低频能量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="lvlBar"></i></div>
         </div>
+        <span class="val audio-status" id="audioStatus" role="status" aria-live="polite">等待选择声音</span>
       </div>
     </div>
     <div class="note">
       <b>模式 A</b>：Apple Music 的真实思路 —— 封面图本身复制 4 层，放大、不同速度/方向旋转，整体高斯模糊 + 提饱和。颜色天然来自封面，永远和谐。<br>
       <b>模式 B</b>：通用图形学做法 —— 先对封面取主色，再用 GLSL 分形噪声做 domain warping（域扭曲），按噪声值混合色板。Stripe 官网渐变、很多可视化工具用的是这一路。<br>
       <b>模式 C</b>：网格渐变（Mesh Gradient）—— 4×4 控制点网格，每个点绑一个主色并按正弦轨迹漂移，GPU 在扭曲的网格上做平滑插值。iOS 18 SwiftUI 的 <b>MeshGradient</b> API 就是这个思路的官方实现。<br>
-      <b>音频联动</b>：选一首本地音乐，Web Audio API 的 <b>AnalyserNode</b> 实时读取低频能量（鼓/贝斯），三种模式都会随音乐脉动 —— A 整体呼吸、B 扭曲加剧提亮、C 控制点摆幅变大。
+      <b>音频联动</b>：可选一首本地音乐，也可试听浏览器实时合成的 92 BPM 生成式循环。<b>AnalyserNode</b> 精确读取 40–220 Hz 的鼓/贝斯能量，三种模式都会随音乐脉动 —— A 整体呼吸、B 扭曲加剧提亮、C 控制点摆幅变大。
     </div>
   </div>
 
@@ -458,19 +463,288 @@ function savePrefs() {
   try { localStorage.setItem('fluidlab-prefs', JSON.stringify({ mode, skin: currentSkin })); } catch (e) {}
 }
 
-/* ---------- 音频联动：AnalyserNode 取低频能量 ---------- */
-let audioCtx = null, analyser = null, audioLevel = 0;
-const freqData = new Uint8Array(128);
+/* ---------- 统一音频引擎：音乐走 analyser，机械音效绕过 analyser ---------- */
+let audioCtx = null, musicBus = null, sfxBus = null, masterGain = null, limiter = null;
+let analyser = null, freqData = null, mediaSourceNode = null, gearNoiseBuffer = null;
+let audioLevel = 0, activeAudioKind = 'none', audioBlobUrl = null, audioRequestToken = 0;
+let audioMessage = '等待选择声音', fileTrackName = '本地音乐';
 const audioEl = new Audio(); audioEl.loop = true;
+
+let demoBuffer = null, demoRenderPromise = null, demoSource = null;
+let demoPlaying = false, demoRendering = false, demoOffset = 0, demoStartedAt = 0;
+const DEMO_BPM = 92;
+const DEMO_BEAT = 60 / DEMO_BPM;
+const DEMO_DURATION = DEMO_BEAT * 16;
+
+function makeNoiseBuffer(ctx, seconds, seed) {
+  const length = Math.ceil(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let state = seed >>> 0;
+  for (let i = 0; i < length; i++) {
+    state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+    data[i] = ((state >>> 0) / 4294967296) * 2 - 1;
+  }
+  return buffer;
+}
+
+function ensureAudioEngine() {
+  if (audioCtx) {
+    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') audioCtx.resume();
+    return audioCtx;
+  }
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) throw new Error('当前浏览器不支持 Web Audio API');
+  audioCtx = new AudioCtx();
+
+  musicBus = audioCtx.createGain();
+  musicBus.gain.value = 0.86;
+  sfxBus = audioCtx.createGain();
+  sfxBus.gain.value = 0.82;
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.82;
+  limiter = audioCtx.createDynamicsCompressor();
+  limiter.threshold.value = -13;
+  limiter.knee.value = 14;
+  limiter.ratio.value = 5;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.18;
+
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.minDecibels = -88;
+  analyser.maxDecibels = -18;
+  analyser.smoothingTimeConstant = 0.45;
+  freqData = new Uint8Array(analyser.frequencyBinCount);
+
+  musicBus.connect(analyser);
+  analyser.connect(masterGain);
+  sfxBus.connect(masterGain);
+  masterGain.connect(limiter);
+  limiter.connect(audioCtx.destination);
+
+  mediaSourceNode = audioCtx.createMediaElementSource(audioEl);
+  mediaSourceNode.connect(musicBus);
+  gearNoiseBuffer = makeNoiseBuffer(audioCtx, 0.08, 0x6d2b79f5);
+  return audioCtx;
+}
+
+async function resumeAudioEngine() {
+  const ctx = ensureAudioEngine();
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') await ctx.resume();
+  return ctx;
+}
+
+function isActiveAudioPlaying() {
+  if (activeAudioKind === 'demo') return demoPlaying;
+  if (activeAudioKind === 'file') return !audioEl.paused && !audioEl.ended;
+  return false;
+}
+
+function midiHz(note) { return 440 * Math.pow(2, (note - 69) / 12); }
+
+function scheduleKick(ctx, out, when, amount) {
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(112, when);
+  osc.frequency.exponentialRampToValueAtTime(43, when + 0.19);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.62 * amount, when + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.22);
+  osc.connect(gain); gain.connect(out);
+  osc.start(when); osc.stop(when + 0.23);
+}
+
+function scheduleNoiseHit(ctx, out, noise, when, duration, type, frequency, q, volume, offset) {
+  const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+  src.buffer = noise;
+  filter.type = type; filter.frequency.value = frequency; filter.Q.value = q;
+  gain.gain.setValueAtTime(volume, when);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+  src.connect(filter); filter.connect(gain); gain.connect(out);
+  src.start(when, offset, duration); src.stop(when + duration + 0.01);
+}
+
+function scheduleSnare(ctx, out, noise, when, amount, offset) {
+  scheduleNoiseHit(ctx, out, noise, when, 0.13, 'bandpass', 1750, 0.75, 0.085 * amount, offset);
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = 'triangle'; osc.frequency.value = 178;
+  gain.gain.setValueAtTime(0.055 * amount, when);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.065);
+  osc.connect(gain); gain.connect(out);
+  osc.start(when); osc.stop(when + 0.07);
+}
+
+function scheduleBass(ctx, out, note, when, duration, amount) {
+  const osc = ctx.createOscillator(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+  osc.type = 'triangle'; osc.frequency.value = midiHz(note);
+  filter.type = 'lowpass'; filter.frequency.value = 230; filter.Q.value = 1.1;
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.115 * amount, when + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+  osc.connect(filter); filter.connect(gain); gain.connect(out);
+  osc.start(when); osc.stop(when + duration + 0.02);
+}
+
+function schedulePad(ctx, out, notes, when, duration, bar) {
+  const filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+  filter.type = 'lowpass'; filter.Q.value = 0.75;
+  filter.frequency.setValueAtTime(760, when);
+  filter.frequency.linearRampToValueAtTime(1450, when + duration * 0.5);
+  filter.frequency.linearRampToValueAtTime(680, when + duration);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.020, when + 0.42);
+  gain.gain.setValueAtTime(0.017, when + duration - 0.48);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+  filter.connect(gain); gain.connect(out);
+  notes.forEach((note, i) => {
+    const osc = ctx.createOscillator();
+    osc.type = i % 2 ? 'triangle' : 'sine';
+    osc.frequency.value = midiHz(note);
+    osc.detune.value = (i - 1.5) * 3 + (bar % 2 ? 1.5 : -1.5);
+    osc.connect(filter); osc.start(when); osc.stop(when + duration + 0.02);
+  });
+}
+
+async function renderDemoLoop(sampleRate) {
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OfflineCtx) throw new Error('当前浏览器不支持离线音频合成');
+  const ctx = new OfflineCtx(2, Math.ceil(DEMO_DURATION * sampleRate), sampleRate);
+  const mix = ctx.createGain(), compressor = ctx.createDynamicsCompressor();
+  mix.gain.setValueAtTime(0.0001, 0);
+  mix.gain.linearRampToValueAtTime(0.74, 0.03);
+  mix.gain.setValueAtTime(0.74, DEMO_DURATION - 0.045);
+  mix.gain.linearRampToValueAtTime(0.0001, DEMO_DURATION);
+  compressor.threshold.value = -16; compressor.knee.value = 18;
+  compressor.ratio.value = 4; compressor.attack.value = 0.004; compressor.release.value = 0.2;
+  mix.connect(compressor); compressor.connect(ctx.destination);
+
+  const noise = makeNoiseBuffer(ctx, 0.28, 0x243f6a88);
+  const chords = [[50,53,57,60], [46,50,53,57], [53,57,60,64], [48,52,55,62]];
+  const roots = [38, 34, 41, 36];
+  for (let bar = 0; bar < 4; bar++) {
+    const start = bar * DEMO_BEAT * 4;
+    schedulePad(ctx, mix, chords[bar], start, DEMO_BEAT * 4, bar);
+    for (let beat = 0; beat < 4; beat++) {
+      const t = start + beat * DEMO_BEAT;
+      if (beat === 0 || beat === 2) scheduleKick(ctx, mix, t, beat === 0 ? 1 : 0.76);
+      if (beat === 1 || beat === 3) scheduleSnare(ctx, mix, noise, t, beat === 3 ? 0.82 : 0.68, 0.02 * (bar + beat));
+      scheduleBass(ctx, mix, roots[bar] + (beat === 1 ? 7 : 0), t, DEMO_BEAT * 0.72, beat === 0 ? 1 : 0.78);
+    }
+    if (bar === 1 || bar === 3) scheduleKick(ctx, mix, start + DEMO_BEAT * 3.5, 0.54);
+    for (let eighth = 0; eighth < 8; eighth++) {
+      const t = start + eighth * DEMO_BEAT * 0.5;
+      scheduleNoiseHit(ctx, mix, noise, t, eighth % 2 ? 0.035 : 0.045, 'highpass', 6200, 0.7,
+        eighth % 2 ? 0.022 : 0.034, (0.013 * (bar * 8 + eighth)) % 0.18);
+    }
+  }
+  return ctx.startRendering();
+}
+
+function stopDemoSource(saveOffset) {
+  if (saveOffset && demoPlaying && demoBuffer && audioCtx) {
+    demoOffset = (demoOffset + audioCtx.currentTime - demoStartedAt) % demoBuffer.duration;
+  }
+  if (demoSource) {
+    try { demoSource.stop(); } catch (e) {}
+    try { demoSource.disconnect(); } catch (e) {}
+  }
+  demoSource = null;
+  demoPlaying = false;
+}
+
+function syncAudioUI() {
+  const demoBtn = document.getElementById('demoBtn');
+  const playBtn = document.getElementById('playBtn');
+  const status = document.getElementById('audioStatus');
+  demoBtn.disabled = demoRendering;
+  demoBtn.classList.toggle('on', activeAudioKind === 'demo');
+  demoBtn.textContent = demoRendering ? '正在生成…' : (activeAudioKind === 'demo' ? '从头播放演示' : '试听演示音轨');
+  playBtn.style.display = activeAudioKind === 'none' || demoRendering ? 'none' : '';
+  if (activeAudioKind === 'demo') playBtn.textContent = demoPlaying ? '暂停演示' : '继续演示';
+  else if (activeAudioKind === 'file') playBtn.textContent = audioEl.paused ? '继续音乐' : '暂停音乐';
+  status.textContent = audioMessage;
+
+  if (activeAudioKind === 'demo') {
+    document.getElementById('trackTitle').textContent = 'Clockwork Drift';
+    document.getElementById('trackMeta').textContent = 'FLUID LAB — 程序化生成';
+  } else if (activeAudioKind === 'file') {
+    document.getElementById('trackTitle').textContent = fileTrackName;
+    document.getElementById('trackMeta').textContent = 'LOCAL AUDIO — 低频联动';
+  } else {
+    document.getElementById('trackTitle').textContent = 'Sample Track';
+    document.getElementById('trackMeta').textContent = 'FLUID LAB — Demo';
+  }
+}
+
+async function startDemo(reset) {
+  const token = ++audioRequestToken;
+  const ctx = ensureAudioEngine();
+  const unlockPromise = resumeAudioEngine(); // 必须在点击手势仍有效时调用，Safari 才允许首次开声
+  activeAudioKind = 'demo';
+  audioEl.pause();
+  if (audioBlobUrl) {
+    audioEl.removeAttribute('src'); audioEl.load();
+    URL.revokeObjectURL(audioBlobUrl); audioBlobUrl = null;
+    document.getElementById('audioBtn').textContent = '选择音乐';
+  }
+  stopDemoSource(false);
+  if (reset) demoOffset = 0;
+  demoRendering = !demoBuffer;
+  audioMessage = demoRendering ? '正在浏览器中合成 4 小节音轨…' : '准备播放程序化音轨';
+  syncAudioUI();
+  try {
+    await unlockPromise;
+    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    if (!demoBuffer) {
+      if (!demoRenderPromise) {
+        demoRenderPromise = renderDemoLoop(ctx.sampleRate).catch(err => { demoRenderPromise = null; throw err; });
+      }
+      demoBuffer = await demoRenderPromise;
+    }
+    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    demoRendering = false;
+    demoSource = ctx.createBufferSource();
+    demoSource.buffer = demoBuffer;
+    demoSource.loop = true;
+    demoSource.connect(musicBus);
+    demoStartedAt = ctx.currentTime;
+    demoSource.start(0, demoOffset % demoBuffer.duration);
+    demoPlaying = true;
+    audioMessage = `程序化音轨 · ${DEMO_BPM} BPM · 零文件`;
+    syncAudioUI();
+  } catch (err) {
+    if (token !== audioRequestToken) return;
+    demoRendering = false;
+    activeAudioKind = 'none';
+    audioMessage = '演示音轨生成失败，请改用本地音乐';
+    syncAudioUI();
+    console.error(err);
+  }
+}
+
 function updateAudioLevel() {
-  if (analyser && !audioEl.paused) {
+  if (analyser && freqData && isActiveAudioPlaying()) {
     analyser.getByteFrequencyData(freqData);
-    let bass = 0;
-    for (let i = 1; i < 12; i++) bass += freqData[i];   // 低频段（鼓/贝斯）
-    bass /= 11 * 255;
-    audioLevel += (bass - audioLevel) * (bass > audioLevel ? 0.35 : 0.08); // 快起慢落
-  } else audioLevel *= 0.95;
-  document.getElementById('lvlBar').style.width = Math.min(100, audioLevel * 140).toFixed(1) + '%';
+    const hzPerBin = audioCtx.sampleRate / analyser.fftSize;
+    const lo = Math.max(1, Math.ceil(40 / hzPerBin));
+    const hi = Math.min(freqData.length - 1, Math.floor(220 / hzPerBin));
+    let power = 0, weightSum = 0;
+    for (let i = lo; i <= hi; i++) {
+      const weight = 1 - 0.25 * ((i - lo) / Math.max(1, hi - lo));
+      const value = freqData[i] / 255;
+      power += value * value * weight;
+      weightSum += weight;
+    }
+    const rms = Math.sqrt(power / Math.max(1, weightSum));
+    const target = Math.max(0, Math.min(1, (rms - 0.03) * 1.65));
+    audioLevel += (target - audioLevel) * (target > audioLevel ? 0.35 : 0.08);
+  } else audioLevel *= 0.94;
+  audioLevel = Math.max(0, Math.min(1, audioLevel)); // 模式 C 最大摆幅保持 0.23，绝不越过外扩边距 0.28
+  const meter = document.querySelector('.meter');
+  const meterValue = Math.min(100, audioLevel * 125);
+  document.getElementById('lvlBar').style.width = meterValue.toFixed(1) + '%';
+  meter.setAttribute('aria-valuenow', Math.round(meterValue));
 }
 
 function resize() {
@@ -564,21 +838,45 @@ function setMode(m) {
 document.getElementById('btnA').onclick = () => setMode('A');
 document.getElementById('btnB').onclick = () => setMode('B');
 document.getElementById('btnC').onclick = () => setMode('C');
-/* ---------- 滑杆齿轮声：Apple Digital Crown 式的细微 tick ----------
-   1.9kHz 方波、18ms 指数衰减、音量 0.06,30ms 节流——快拖是密集的"嗒嗒嗒",慢拖是逐格的"嗒" */
-let tickCtx = null, lastTickAt = 0;
+/* ---------- 滑杆齿轮声：棘轮咬合 + 机芯本体 + 簧片余振 ----------
+   音效走 sfxBus，不进入 analyser；拖滑杆只给触觉暗示，不会误触发流体脉冲。 */
+let lastTickAt = 0, tickParity = 0;
 function tick() {
   const now = performance.now();
-  if (now - lastTickAt < 30) return;
+  if (now - lastTickAt < 34) return;
   lastTickAt = now;
-  if (!tickCtx) tickCtx = new (window.AudioContext || window.webkitAudioContext)();
-  const t = tickCtx.currentTime;
-  const osc = tickCtx.createOscillator(), g = tickCtx.createGain();
-  osc.type = 'square'; osc.frequency.value = 1900;
-  g.gain.setValueAtTime(0.06, t);
-  g.gain.exponentialRampToValueAtTime(0.0005, t + 0.018);
-  osc.connect(g); g.connect(tickCtx.destination);
-  osc.start(t); osc.stop(t + 0.02);
+  let ctx;
+  try { ctx = ensureAudioEngine(); } catch (e) { return; }
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume();
+  const t = ctx.currentTime, variance = 0.97 + Math.random() * 0.06;
+
+  // ① 齿咬合的“咔”：低中频短噪声，替代电子方波。
+  const click = ctx.createBufferSource(), clickFilter = ctx.createBiquadFilter(), clickGain = ctx.createGain();
+  click.buffer = gearNoiseBuffer; click.playbackRate.value = variance;
+  clickFilter.type = 'bandpass'; clickFilter.frequency.value = (930 + tickParity * 90) * variance; clickFilter.Q.value = 1.35;
+  clickGain.gain.setValueAtTime(0.052, t);
+  clickGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.029);
+  click.connect(clickFilter); clickFilter.connect(clickGain); clickGain.connect(sfxBus);
+  click.start(t, 0, 0.055); click.stop(t + 0.06);
+
+  // ② 木质机芯本体：三角波快速下坠，形成有重量的齿轮落位感。
+  const body = ctx.createOscillator(), bodyGain = ctx.createGain();
+  body.type = 'triangle';
+  body.frequency.setValueAtTime(318 * variance, t);
+  body.frequency.exponentialRampToValueAtTime(205 * variance, t + 0.032);
+  bodyGain.gain.setValueAtTime(0.031, t);
+  bodyGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+  body.connect(bodyGain); bodyGain.connect(sfxBus);
+  body.start(t); body.stop(t + 0.038);
+
+  // ③ 旧表簧片余振：交替的微弱金属谐振让连续拖动像棘轮上弦。
+  const spring = ctx.createOscillator(), springGain = ctx.createGain();
+  spring.type = 'sine'; spring.frequency.value = (tickParity ? 690 : 820) * variance;
+  springGain.gain.setValueAtTime(0.010, t + 0.004);
+  springGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.064);
+  spring.connect(springGain); springGain.connect(sfxBus);
+  spring.start(t + 0.004); spring.stop(t + 0.068);
+  tickParity = 1 - tickParity;
 }
 document.getElementById('spd').oninput = e => {
   tick();
@@ -591,30 +889,74 @@ document.getElementById('blur').oninput = e => {
   document.getElementById('blurVal').textContent = e.target.value + 'px';
   fxA.style.setProperty('--blur', e.target.value + 'px');
 };
-document.getElementById('audioFile').addEventListener('change', e => {
+const audioFileInput = document.getElementById('audioFile');
+audioFileInput.addEventListener('change', async e => {
   const f = e.target.files[0];
   if (!f) return;
-  if (!audioCtx) {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const srcNode = audioCtx.createMediaElementSource(audioEl);
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 256;
-    srcNode.connect(analyser);
-    analyser.connect(audioCtx.destination);
+  const token = ++audioRequestToken;
+  stopDemoSource(false);
+  demoRendering = false;
+  activeAudioKind = 'file';
+  fileTrackName = f.name.replace(/\.[^.]+$/, '') || '本地音乐';
+  audioMessage = `正在载入 · ${fileTrackName}`;
+  syncAudioUI();
+  try {
+    await resumeAudioEngine();
+    if (token !== audioRequestToken) return;
+    audioEl.pause();
+    if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
+    audioBlobUrl = URL.createObjectURL(f);
+    audioEl.src = audioBlobUrl;
+    audioEl.load();
+    await audioEl.play();
+    if (token !== audioRequestToken) return;
+    audioMessage = `本地音乐 · ${fileTrackName}`;
+    document.getElementById('audioBtn').textContent = '换一首';
+  } catch (err) {
+    if (token === audioRequestToken) audioMessage = '音乐未能播放，请点击继续或换一首';
+    console.error(err);
+  } finally {
+    e.target.value = ''; // 允许再次选择同一个文件
+    syncAudioUI();
   }
-  audioEl.src = URL.createObjectURL(f);
-  audioCtx.resume();
-  audioEl.play();
-  document.getElementById('audioBtn').textContent = '换一首';
-  const pb = document.getElementById('playBtn');
-  pb.style.display = ''; pb.textContent = '暂停音乐';
 });
 /* 「选择音乐/换一首」永远打开文件选择器;播放/暂停是独立按钮 */
-document.getElementById('audioBtn').onclick = () => document.getElementById('audioFile').click();
-document.getElementById('playBtn').onclick = function () {
-  if (audioEl.paused) { audioEl.play(); this.textContent = '暂停音乐'; }
-  else { audioEl.pause(); this.textContent = '继续音乐'; }
+document.getElementById('audioBtn').onclick = () => audioFileInput.click();
+document.getElementById('demoBtn').onclick = () => startDemo(true);
+document.getElementById('playBtn').onclick = async function () {
+  if (activeAudioKind === 'demo') {
+    if (demoPlaying) {
+      ++audioRequestToken;
+      stopDemoSource(true);
+      audioMessage = '程序化音轨已暂停';
+      syncAudioUI();
+    } else await startDemo(false);
+    return;
+  }
+  if (activeAudioKind === 'file') {
+    if (audioEl.paused) {
+      try {
+        await resumeAudioEngine();
+        await audioEl.play();
+        audioMessage = `本地音乐 · ${fileTrackName}`;
+      } catch (err) {
+        audioMessage = '浏览器阻止了播放，请再次点击继续';
+        console.error(err);
+      }
+    } else audioEl.pause();
+    syncAudioUI();
+  }
 };
+audioEl.addEventListener('play', () => {
+  if (activeAudioKind === 'file') { audioMessage = `本地音乐 · ${fileTrackName}`; syncAudioUI(); }
+});
+audioEl.addEventListener('pause', () => {
+  if (activeAudioKind === 'file') { audioMessage = `${fileTrackName} · 已暂停`; syncAudioUI(); }
+});
+audioEl.addEventListener('error', () => {
+  if (activeAudioKind === 'file') { audioMessage = '音频文件无法解码，请换一首'; syncAudioUI(); }
+});
+window.addEventListener('beforeunload', () => { if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl); });
 document.getElementById('pauseBtn').onclick = function () {
   paused = !paused;
   this.textContent = paused ? '播放' : '暂停';
@@ -641,6 +983,7 @@ const initSkin = Number.isInteger(prefs.skin) && SKINS[prefs.skin] ? prefs.skin 
 loadCover(SKINS[initSkin]);
 setSkin(initSkin);
 if (prefs.mode === 'B' || prefs.mode === 'C') setMode(prefs.mode);
+syncAudioUI();
 </script>
 </body>
 </html>

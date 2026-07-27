@@ -35,10 +35,19 @@
     position: relative; width: 100%; aspect-ratio: 16 / 9;
     background: #fafaf9; overflow: hidden; border-bottom: 1px solid #eee;
   }
-  .goo-group { position: absolute; inset: 0; filter: url(#goo); }
-  .ball {
-    position: absolute; border-radius: 50%;
+  /* 固定 960×540 设计坐标，整组等比缩放；球/位移/模糊在窄屏上始终保持同一比例。 */
+  .goo-group {
+    position: absolute; left: 0; top: 0; width: 960px; height: 540px;
+    transform-origin: 0 0; filter: url(#goo);
+  }
+  .ball-path {
+    position: absolute; width: var(--size); height: var(--size);
     animation: float ease-in-out infinite alternate;
+  }
+  .ball-core {
+    width: 100%; height: 100%; border-radius: 50%;
+    transform: scale(var(--pulse, 1)); transform-origin: center;
+    transition: transform 45ms linear; will-change: transform;
   }
   @keyframes float {
     0%   { transform: translate(0, 0); }
@@ -56,7 +65,13 @@
     border: 1px solid #e0e0de; border-radius: 6px; padding: 8px 14px; cursor: pointer;
   }
   .btn:hover { background: #fafaf9; }
+  .btn.on { color: #fff; background: #333; border-color: #333; }
+  .btn:disabled { opacity: 0.55; cursor: wait; }
   .val { font-size: 11px; color: #999; }
+  .audio-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .meter { width: 60px; height: 6px; border: 1px solid #e0e0de; border-radius: 3px; overflow: hidden; background: #fafaf9; }
+  .meter i { display: block; width: 0%; height: 100%; background: #333; transition: width 50ms linear; }
+  .audio-status { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note { padding: 16px 24px; font-size: 11px; color: #999; line-height: 1.8; border-top: 1px solid #eee; }
   .note b { color: #666; font-weight: 500; }
   .note code { background: #f0f0ee; padding: 1px 5px; border-radius: 3px; font-size: 10px; }
@@ -68,7 +83,7 @@
 <!-- SVG 滤镜定义：模糊 + alpha 阈值化 = 粘液 -->
 <svg width="0" height="0" style="position:absolute;">
   <defs>
-    <filter id="goo">
+    <filter id="goo" x="-20%" y="-25%" width="140%" height="150%">
       <feGaussianBlur in="SourceGraphic" stdDeviation="14" result="blur"/>
       <feColorMatrix in="blur" mode="matrix"
         values="1 0 0 0 0
@@ -81,20 +96,20 @@
 
 <div class="wrap">
   <h1>Gooey Lab</h1>
-  <div class="subtitle">粘液 / METABALL 效果 · 模糊 + ALPHA 阈值化 · v1</div>
+  <div class="subtitle">粘液 / METABALL 效果 · 模糊 + ALPHA 阈值化 + 音频联动 · v4.0</div>
 
   <div class="card">
     <div class="card-header">
       <h2>效果舞台</h2>
       <span class="tag" id="stateTag">滤镜开启</span>
     </div>
-    <div class="stage">
+    <div class="stage" id="stage">
       <div class="goo-group" id="goo-group"></div>
     </div>
     <div class="controls">
       <div class="ctrl">
         <label>黏度（模糊半径）<span class="val" id="gooVal">14</span></label>
-        <input type="range" id="gooAmt" min="2" max="26" step="1" value="14">
+        <input type="range" id="gooAmt" min="2" max="24" step="1" value="14">
       </div>
       <div class="ctrl">
         <label>操作</label>
@@ -102,13 +117,25 @@
           <button class="btn" id="toggleBtn">关掉滤镜看原形</button>
         </div>
       </div>
+      <div class="ctrl">
+        <label>音频驱动</label>
+        <div class="audio-row">
+          <button class="btn" id="demoBtn">试听演示音轨</button>
+          <button class="btn" id="audioBtn">选择音乐</button>
+          <button class="btn" id="playBtn" style="display:none;">暂停音乐</button>
+          <input type="file" id="audioFile" accept="audio/*" hidden>
+          <div class="meter" role="meter" aria-label="低频能量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="lvlBar"></i></div>
+        </div>
+        <span class="val audio-status" id="audioStatus" role="status" aria-live="polite">等待选择声音</span>
+      </div>
     </div>
     <div class="note">
       <b>魔术只有两步</b>：① 一组普通圆形做 <code>feGaussianBlur</code> 高斯模糊——两个圆靠近时，模糊让它们的
       <b>alpha（不透明度）在中间地带叠加</b>；② <code>feColorMatrix</code> 把 alpha 乘 22 再减 11——相当于一个
       <b>硬阈值</b>：叠加超过半透明的地方变成实心，不够的地方彻底消失。于是"模糊的重叠区"变成了"实心的连接颈"，两个圆看起来就像液滴一样黏住、融合、再分开。<br>
       <b>点「关掉滤镜看原形」</b>就能看穿魔术：底下只是几个匀速漂浮的普通圆。CSS 极简版同理：父元素
-      <code>filter: contrast(20)</code> + 子元素 <code>filter: blur(10px)</code>。这是「廉价操作的组合产生复杂观感」家族的又一成员——和 Apple Music 背景（旋转+模糊）是同一个哲学。
+      <code>filter: contrast(20)</code> + 子元素 <code>filter: blur(10px)</code>。这是「廉价操作的组合产生复杂观感」家族的又一成员——和 Apple Music 背景（旋转+模糊）是同一个哲学。<br>
+      <b>音频联动</b>：本地音乐或内置生成式音轨进入同一条低频分析管线；40–220 Hz 的鼓和贝斯会让各个圆以不同幅度胀缩，连接颈随之拉伸、断裂、再融合。关掉滤镜后仍能直接看到这些圆在“呼吸”。
     </div>
   </div>
 
@@ -116,28 +143,41 @@
 </div>
 
 <script>
-// 生成漂浮的圆：复用 Fluid Lab 默认封面的主色系
+/* ================= 设计坐标与漂浮圆 ================= */
+const DESIGN_W = 960, DESIGN_H = 540;
+const stage = document.getElementById('stage');
+const gooGroup = document.getElementById('goo-group');
 const COLORS = ['#e05f4e', '#8a4f9e', '#3a6bc4', '#f0a94e', '#4ba98a', '#c94f7c'];
 const BALLS = [
   // [left%, top%, size(px), color idx, duration(s), dx(px), dy(px)]
   [18, 30, 130, 0, 9,  180, 120],
   [34, 55, 90,  1, 12, -160, -90],
-  [50, 25, 150, 2, 10, 140, 160],
-  [62, 60, 100, 3, 8,  -190, 80],
-  [76, 35, 120, 4, 13, -140, -130],
+  [50, 27, 150, 2, 10, 140, 160], // 上边界留足音频放大余量
+  [62, 59, 100, 3, 8,  -190, 80],
+  [72, 35, 120, 4, 13, -140, -130], // 右边界留足音频放大余量
   [28, 70, 70,  5, 7,  200, -70],
   [55, 45, 60,  0, 6,  -120, 140],
   [70, 20, 80,  1, 11, 160, 100],
 ];
-document.getElementById('goo-group').innerHTML = BALLS.map(([l, t, s, ci, dur, dx, dy]) => `
-  <div class="ball" style="
-    left:${l}%; top:${t}%; width:${s}px; height:${s}px;
-    background:${COLORS[ci]};
-    animation-duration:${dur}s;
-    --dx:${dx}px; --dy:${dy}px;"></div>`).join('');
+gooGroup.innerHTML = BALLS.map(([l, t, s, ci, dur, dx, dy], i) => `
+  <div class="ball-path" style="
+    left:${l}%; top:${t}%; --size:${s}px;
+    animation-duration:${dur}s; --dx:${dx}px; --dy:${dy}px;">
+    <div class="ball-core" data-gain="${(0.78 + (i % 4) * 0.07).toFixed(2)}" style="background:${COLORS[ci]};"></div>
+  </div>`).join('');
+const ballCores = [...document.querySelectorAll('.ball-core')];
+
+function resizeGoo() {
+  const scale = stage.clientWidth / DESIGN_W;
+  gooGroup.style.transform = `scale(${scale})`;
+}
+if ('ResizeObserver' in window) new ResizeObserver(resizeGoo).observe(stage);
+addEventListener('resize', resizeGoo);
+resizeGoo();
 
 const blurNode = document.querySelector('#goo feGaussianBlur');
 document.getElementById('gooAmt').oninput = e => {
+  mechanicalTick();
   blurNode.setAttribute('stdDeviation', e.target.value);
   document.getElementById('gooVal').textContent = e.target.value;
 };
@@ -145,10 +185,355 @@ document.getElementById('gooAmt').oninput = e => {
 let gooOn = true;
 document.getElementById('toggleBtn').onclick = function () {
   gooOn = !gooOn;
-  document.getElementById('goo-group').style.filter = gooOn ? 'url(#goo)' : 'none';
+  gooGroup.style.filter = gooOn ? 'url(#goo)' : 'none';
   this.textContent = gooOn ? '关掉滤镜看原形' : '打开滤镜';
   document.getElementById('stateTag').textContent = gooOn ? '滤镜开启' : '滤镜关闭 · 原形毕露';
 };
+
+/* ================= 单一 Web Audio 引擎 ================= */
+let audioCtx = null, musicBus = null, sfxBus = null, masterGain = null, limiter = null;
+let analyser = null, freqData = null, mediaSourceNode = null, gearNoiseBuffer = null;
+let audioLevel = 0, activeAudioKind = 'none', audioBlobUrl = null, audioRequestToken = 0;
+let audioMessage = '等待选择声音', fileTrackName = '本地音乐';
+const audioEl = new Audio(); audioEl.loop = true;
+
+let demoBuffer = null, demoRenderPromise = null, demoSource = null;
+let demoPlaying = false, demoRendering = false, demoOffset = 0, demoStartedAt = 0;
+const DEMO_BPM = 92;
+const DEMO_BEAT = 60 / DEMO_BPM;
+const DEMO_DURATION = DEMO_BEAT * 16;
+
+function makeNoiseBuffer(ctx, seconds, seed) {
+  const length = Math.ceil(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let state = seed >>> 0;
+  for (let i = 0; i < length; i++) {
+    state ^= state << 13; state ^= state >>> 17; state ^= state << 5;
+    data[i] = ((state >>> 0) / 4294967296) * 2 - 1;
+  }
+  return buffer;
+}
+
+function ensureAudioEngine() {
+  if (audioCtx) {
+    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') audioCtx.resume();
+    return audioCtx;
+  }
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) throw new Error('当前浏览器不支持 Web Audio API');
+  audioCtx = new AudioCtx();
+  musicBus = audioCtx.createGain(); musicBus.gain.value = 0.86;
+  sfxBus = audioCtx.createGain(); sfxBus.gain.value = 0.82;
+  masterGain = audioCtx.createGain(); masterGain.gain.value = 0.82;
+  limiter = audioCtx.createDynamicsCompressor();
+  limiter.threshold.value = -13; limiter.knee.value = 14; limiter.ratio.value = 5;
+  limiter.attack.value = 0.003; limiter.release.value = 0.18;
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.minDecibels = -88; analyser.maxDecibels = -18; analyser.smoothingTimeConstant = 0.45;
+  freqData = new Uint8Array(analyser.frequencyBinCount);
+  musicBus.connect(analyser); analyser.connect(masterGain); sfxBus.connect(masterGain);
+  masterGain.connect(limiter); limiter.connect(audioCtx.destination);
+  mediaSourceNode = audioCtx.createMediaElementSource(audioEl);
+  mediaSourceNode.connect(musicBus);
+  gearNoiseBuffer = makeNoiseBuffer(audioCtx, 0.08, 0x6d2b79f5);
+  return audioCtx;
+}
+
+async function resumeAudioEngine() {
+  const ctx = ensureAudioEngine();
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') await ctx.resume();
+  return ctx;
+}
+
+function isActiveAudioPlaying() {
+  if (activeAudioKind === 'demo') return demoPlaying;
+  if (activeAudioKind === 'file') return !audioEl.paused && !audioEl.ended;
+  return false;
+}
+
+function midiHz(note) { return 440 * Math.pow(2, (note - 69) / 12); }
+
+function scheduleKick(ctx, out, when, amount) {
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(112, when);
+  osc.frequency.exponentialRampToValueAtTime(43, when + 0.19);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.62 * amount, when + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.22);
+  osc.connect(gain); gain.connect(out);
+  osc.start(when); osc.stop(when + 0.23);
+}
+
+function scheduleNoiseHit(ctx, out, noise, when, duration, type, frequency, q, volume, offset) {
+  const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+  src.buffer = noise;
+  filter.type = type; filter.frequency.value = frequency; filter.Q.value = q;
+  gain.gain.setValueAtTime(volume, when);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+  src.connect(filter); filter.connect(gain); gain.connect(out);
+  src.start(when, offset, duration); src.stop(when + duration + 0.01);
+}
+
+function scheduleSnare(ctx, out, noise, when, amount, offset) {
+  scheduleNoiseHit(ctx, out, noise, when, 0.13, 'bandpass', 1750, 0.75, 0.085 * amount, offset);
+  const osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = 'triangle'; osc.frequency.value = 178;
+  gain.gain.setValueAtTime(0.055 * amount, when);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.065);
+  osc.connect(gain); gain.connect(out);
+  osc.start(when); osc.stop(when + 0.07);
+}
+
+function scheduleBass(ctx, out, note, when, duration, amount) {
+  const osc = ctx.createOscillator(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+  osc.type = 'triangle'; osc.frequency.value = midiHz(note);
+  filter.type = 'lowpass'; filter.frequency.value = 230; filter.Q.value = 1.1;
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.115 * amount, when + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+  osc.connect(filter); filter.connect(gain); gain.connect(out);
+  osc.start(when); osc.stop(when + duration + 0.02);
+}
+
+function schedulePad(ctx, out, notes, when, duration, bar) {
+  const filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+  filter.type = 'lowpass'; filter.Q.value = 0.75;
+  filter.frequency.setValueAtTime(760, when);
+  filter.frequency.linearRampToValueAtTime(1450, when + duration * 0.5);
+  filter.frequency.linearRampToValueAtTime(680, when + duration);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.020, when + 0.42);
+  gain.gain.setValueAtTime(0.017, when + duration - 0.48);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+  filter.connect(gain); gain.connect(out);
+  notes.forEach((note, i) => {
+    const osc = ctx.createOscillator();
+    osc.type = i % 2 ? 'triangle' : 'sine';
+    osc.frequency.value = midiHz(note);
+    osc.detune.value = (i - 1.5) * 3 + (bar % 2 ? 1.5 : -1.5);
+    osc.connect(filter); osc.start(when); osc.stop(when + duration + 0.02);
+  });
+}
+
+async function renderDemoLoop(sampleRate) {
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OfflineCtx) throw new Error('当前浏览器不支持离线音频合成');
+  const ctx = new OfflineCtx(2, Math.ceil(DEMO_DURATION * sampleRate), sampleRate);
+  const mix = ctx.createGain(), compressor = ctx.createDynamicsCompressor();
+  mix.gain.setValueAtTime(0.0001, 0);
+  mix.gain.linearRampToValueAtTime(0.74, 0.03);
+  mix.gain.setValueAtTime(0.74, DEMO_DURATION - 0.045);
+  mix.gain.linearRampToValueAtTime(0.0001, DEMO_DURATION);
+  compressor.threshold.value = -16; compressor.knee.value = 18;
+  compressor.ratio.value = 4; compressor.attack.value = 0.004; compressor.release.value = 0.2;
+  mix.connect(compressor); compressor.connect(ctx.destination);
+  const noise = makeNoiseBuffer(ctx, 0.28, 0x243f6a88);
+  const chords = [[50,53,57,60], [46,50,53,57], [53,57,60,64], [48,52,55,62]];
+  const roots = [38, 34, 41, 36];
+  for (let bar = 0; bar < 4; bar++) {
+    const start = bar * DEMO_BEAT * 4;
+    schedulePad(ctx, mix, chords[bar], start, DEMO_BEAT * 4, bar);
+    for (let beat = 0; beat < 4; beat++) {
+      const t = start + beat * DEMO_BEAT;
+      if (beat === 0 || beat === 2) scheduleKick(ctx, mix, t, beat === 0 ? 1 : 0.76);
+      if (beat === 1 || beat === 3) scheduleSnare(ctx, mix, noise, t, beat === 3 ? 0.82 : 0.68, 0.02 * (bar + beat));
+      scheduleBass(ctx, mix, roots[bar] + (beat === 1 ? 7 : 0), t, DEMO_BEAT * 0.72, beat === 0 ? 1 : 0.78);
+    }
+    if (bar === 1 || bar === 3) scheduleKick(ctx, mix, start + DEMO_BEAT * 3.5, 0.54);
+    for (let eighth = 0; eighth < 8; eighth++) {
+      const t = start + eighth * DEMO_BEAT * 0.5;
+      scheduleNoiseHit(ctx, mix, noise, t, eighth % 2 ? 0.035 : 0.045, 'highpass', 6200, 0.7,
+        eighth % 2 ? 0.022 : 0.034, (0.013 * (bar * 8 + eighth)) % 0.18);
+    }
+  }
+  return ctx.startRendering();
+}
+
+function stopDemoSource(saveOffset) {
+  if (saveOffset && demoPlaying && demoBuffer && audioCtx) {
+    demoOffset = (demoOffset + audioCtx.currentTime - demoStartedAt) % demoBuffer.duration;
+  }
+  if (demoSource) {
+    try { demoSource.stop(); } catch (e) {}
+    try { demoSource.disconnect(); } catch (e) {}
+  }
+  demoSource = null; demoPlaying = false;
+}
+
+function syncAudioUI() {
+  const demoBtn = document.getElementById('demoBtn');
+  const playBtn = document.getElementById('playBtn');
+  demoBtn.disabled = demoRendering;
+  demoBtn.classList.toggle('on', activeAudioKind === 'demo');
+  demoBtn.textContent = demoRendering ? '正在生成…' : (activeAudioKind === 'demo' ? '从头播放演示' : '试听演示音轨');
+  playBtn.style.display = activeAudioKind === 'none' || demoRendering ? 'none' : '';
+  if (activeAudioKind === 'demo') playBtn.textContent = demoPlaying ? '暂停演示' : '继续演示';
+  else if (activeAudioKind === 'file') playBtn.textContent = audioEl.paused ? '继续音乐' : '暂停音乐';
+  document.getElementById('audioStatus').textContent = audioMessage;
+}
+
+async function startDemo(reset) {
+  const token = ++audioRequestToken;
+  const ctx = ensureAudioEngine();
+  activeAudioKind = 'demo';
+  const unlockPromise = resumeAudioEngine(); // 必须在点击手势仍有效时调用，Safari 才允许首次开声
+  audioEl.pause();
+  if (audioBlobUrl) {
+    audioEl.removeAttribute('src'); audioEl.load();
+    URL.revokeObjectURL(audioBlobUrl); audioBlobUrl = null;
+    document.getElementById('audioBtn').textContent = '选择音乐';
+  }
+  stopDemoSource(false);
+  if (reset) demoOffset = 0;
+  demoRendering = !demoBuffer;
+  audioMessage = demoRendering ? '正在浏览器中合成 4 小节音轨…' : '准备播放程序化音轨';
+  syncAudioUI();
+  try {
+    await unlockPromise;
+    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    if (!demoBuffer) {
+      if (!demoRenderPromise) demoRenderPromise = renderDemoLoop(ctx.sampleRate).catch(err => { demoRenderPromise = null; throw err; });
+      demoBuffer = await demoRenderPromise;
+    }
+    if (token !== audioRequestToken || activeAudioKind !== 'demo') return;
+    demoRendering = false;
+    demoSource = ctx.createBufferSource();
+    demoSource.buffer = demoBuffer; demoSource.loop = true; demoSource.connect(musicBus);
+    demoStartedAt = ctx.currentTime;
+    demoSource.start(0, demoOffset % demoBuffer.duration);
+    demoPlaying = true;
+    audioMessage = `程序化音轨 · ${DEMO_BPM} BPM · 球体随低频沸腾`;
+    syncAudioUI();
+  } catch (err) {
+    if (token !== audioRequestToken) return;
+    demoRendering = false; activeAudioKind = 'none';
+    audioMessage = '演示音轨生成失败，请改用本地音乐';
+    syncAudioUI(); console.error(err);
+  }
+}
+
+function updateAudioLevel() {
+  if (analyser && freqData && isActiveAudioPlaying()) {
+    analyser.getByteFrequencyData(freqData);
+    const hzPerBin = audioCtx.sampleRate / analyser.fftSize;
+    const lo = Math.max(1, Math.ceil(40 / hzPerBin));
+    const hi = Math.min(freqData.length - 1, Math.floor(220 / hzPerBin));
+    let power = 0, weightSum = 0;
+    for (let i = lo; i <= hi; i++) {
+      const weight = 1 - 0.25 * ((i - lo) / Math.max(1, hi - lo));
+      const value = freqData[i] / 255;
+      power += value * value * weight; weightSum += weight;
+    }
+    const rms = Math.sqrt(power / Math.max(1, weightSum));
+    const target = Math.max(0, Math.min(1, (rms - 0.03) * 1.65));
+    audioLevel += (target - audioLevel) * (target > audioLevel ? 0.38 : 0.085);
+  } else audioLevel *= 0.94;
+  audioLevel = Math.max(0, Math.min(1, audioLevel));
+  const meterValue = Math.min(100, audioLevel * 125);
+  document.getElementById('lvlBar').style.width = meterValue.toFixed(1) + '%';
+  document.querySelector('.meter').setAttribute('aria-valuenow', Math.round(meterValue));
+}
+
+/* 三层机械齿轮声，与主页保持同一质感；绕过 analyser。 */
+let lastTickAt = 0, tickParity = 0;
+function mechanicalTick() {
+  const now = performance.now();
+  if (now - lastTickAt < 34) return;
+  lastTickAt = now;
+  let ctx;
+  try { ctx = ensureAudioEngine(); } catch (e) { return; }
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume();
+  const t = ctx.currentTime, variance = 0.97 + Math.random() * 0.06;
+  const click = ctx.createBufferSource(), clickFilter = ctx.createBiquadFilter(), clickGain = ctx.createGain();
+  click.buffer = gearNoiseBuffer; click.playbackRate.value = variance;
+  clickFilter.type = 'bandpass'; clickFilter.frequency.value = (930 + tickParity * 90) * variance; clickFilter.Q.value = 1.35;
+  clickGain.gain.setValueAtTime(0.052, t); clickGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.029);
+  click.connect(clickFilter); clickFilter.connect(clickGain); clickGain.connect(sfxBus);
+  click.start(t, 0, 0.055); click.stop(t + 0.06);
+  const body = ctx.createOscillator(), bodyGain = ctx.createGain();
+  body.type = 'triangle'; body.frequency.setValueAtTime(318 * variance, t);
+  body.frequency.exponentialRampToValueAtTime(205 * variance, t + 0.032);
+  bodyGain.gain.setValueAtTime(0.031, t); bodyGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.035);
+  body.connect(bodyGain); bodyGain.connect(sfxBus); body.start(t); body.stop(t + 0.038);
+  const spring = ctx.createOscillator(), springGain = ctx.createGain();
+  spring.type = 'sine'; spring.frequency.value = (tickParity ? 690 : 820) * variance;
+  springGain.gain.setValueAtTime(0.010, t + 0.004); springGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.064);
+  spring.connect(springGain); springGain.connect(sfxBus); spring.start(t + 0.004); spring.stop(t + 0.068);
+  tickParity = 1 - tickParity;
+}
+
+/* ================= 音源控件 ================= */
+const audioFileInput = document.getElementById('audioFile');
+audioFileInput.addEventListener('change', async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const token = ++audioRequestToken;
+  stopDemoSource(false); demoRendering = false; activeAudioKind = 'file';
+  fileTrackName = f.name.replace(/\.[^.]+$/, '') || '本地音乐';
+  audioMessage = `正在载入 · ${fileTrackName}`; syncAudioUI();
+  try {
+    await resumeAudioEngine();
+    if (token !== audioRequestToken) return;
+    audioEl.pause();
+    if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl);
+    audioBlobUrl = URL.createObjectURL(f);
+    audioEl.src = audioBlobUrl; audioEl.load();
+    await audioEl.play();
+    if (token !== audioRequestToken) return;
+    audioMessage = `本地音乐 · ${fileTrackName}`;
+    document.getElementById('audioBtn').textContent = '换一首';
+  } catch (err) {
+    if (token === audioRequestToken) audioMessage = '音乐未能播放，请点击继续或换一首';
+    console.error(err);
+  } finally {
+    e.target.value = ''; syncAudioUI();
+  }
+});
+document.getElementById('audioBtn').onclick = () => audioFileInput.click();
+document.getElementById('demoBtn').onclick = () => startDemo(true);
+document.getElementById('playBtn').onclick = async function () {
+  if (activeAudioKind === 'demo') {
+    if (demoPlaying) {
+      ++audioRequestToken; stopDemoSource(true);
+      audioMessage = '程序化音轨已暂停'; syncAudioUI();
+    } else await startDemo(false);
+    return;
+  }
+  if (activeAudioKind === 'file') {
+    if (audioEl.paused) {
+      try { await resumeAudioEngine(); await audioEl.play(); audioMessage = `本地音乐 · ${fileTrackName}`; }
+      catch (err) { audioMessage = '浏览器阻止了播放，请再次点击继续'; console.error(err); }
+    } else audioEl.pause();
+    syncAudioUI();
+  }
+};
+audioEl.addEventListener('play', () => {
+  if (activeAudioKind === 'file') { audioMessage = `本地音乐 · ${fileTrackName}`; syncAudioUI(); }
+});
+audioEl.addEventListener('pause', () => {
+  if (activeAudioKind === 'file') { audioMessage = `${fileTrackName} · 已暂停`; syncAudioUI(); }
+});
+audioEl.addEventListener('error', () => {
+  if (activeAudioKind === 'file') { audioMessage = '音频文件无法解码，请换一首'; syncAudioUI(); }
+});
+window.addEventListener('beforeunload', () => { if (audioBlobUrl) URL.revokeObjectURL(audioBlobUrl); });
+
+/* 每个圆使用略不同的增益，最大缩放严格限制为 1.28。 */
+function animateGoo(t) {
+  updateAudioLevel();
+  ballCores.forEach((ball, i) => {
+    const gain = +ball.dataset.gain;
+    const ripple = 0.94 + 0.06 * Math.sin(t * 0.006 + i * 1.7);
+    const pulse = 1 + Math.min(0.28, audioLevel * 0.28 * gain * ripple);
+    ball.style.setProperty('--pulse', pulse.toFixed(4));
+  });
+  requestAnimationFrame(animateGoo);
+}
+requestAnimationFrame(animateGoo);
+syncAudioUI();
 </script>
 </body>
 </html>
