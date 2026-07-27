@@ -29,7 +29,7 @@
 
 ## 版本史
 
-- v1 模式 A+B(scratchpad 时期) → v2 补模式 C、开源建仓 → v3 模式 C 提速修正 + 音频联动 + Gooey Lab → v3.1 修模式 C 音频黑边 → v3.2 品牌默认封面(Lovart 抽象油画 base64 内嵌;取色实测五色:#14215d 普鲁士蓝/#e0a55c 暖金/#bf560a 赭石/#273470 蓝紫/#926b83 雾紫——**这就是个人品牌色板 v1**;1024px 原图存 assets/brand-cover.jpg) → v3.3 内置封面切换(三皮肤:初代渐变=程序化canvas / 人文油画=默认 / 克莱因之手=Lovart像素光标,原图 assets/skin-pixel-cursor.png;上传自定义封面时皮肤选中态清除)
+- v1 模式 A+B(scratchpad 时期) → v2 补模式 C、开源建仓 → v3 模式 C 提速修正 + 音频联动 + Gooey Lab → v3.1 修模式 C 音频黑边 → v3.2 品牌默认封面(Lovart 抽象油画 base64 内嵌;取色实测五色:#14215d 普鲁士蓝/#e0a55c 暖金/#bf560a 赭石/#273470 蓝紫/#926b83 雾紫——**这就是个人品牌色板 v1**;1024px 原图存 assets/brand-cover.jpg) → v3.3 内置封面切换(三皮肤:初代渐变=程序化canvas / 人文油画=默认 / 克莱因之手=Lovart像素光标,原图 assets/skin-pixel-cursor.png;上传自定义封面时皮肤选中态清除) → v3.4 皮肤纯缩略图(去文字命名)+ 悬停回弹动画(cubic-bezier 过冲曲线)+ 滑杆 Apple 齿轮声(Web Audio 1.9kHz 方波 18ms 衰减、30ms 节流,首次拖动才创建 AudioContext)
 
 ## 已知坑(改动前必读)
 
