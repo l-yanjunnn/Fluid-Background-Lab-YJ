@@ -36,6 +36,7 @@
     position: relative; width: 100%; aspect-ratio: 16 / 9;
     background: #111; overflow: hidden;
   }
+  .stage:fullscreen { aspect-ratio: auto; width: 100%; height: 100%; }
   /* 模式 A：旋转模糊层 */
   .fx-wrap {
     position: absolute; inset: -15%;
@@ -116,7 +117,7 @@
 <body>
 <div class="wrap">
   <h1>Fluid Background Lab</h1>
-  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3.5</div>
+  <div class="subtitle">APPLE MUSIC 全屏流体背景 · 三种实现 + 音频联动 · v3.6</div>
 
   <div class="card">
     <div class="card-header">
@@ -161,6 +162,7 @@
         <label>操作</label>
         <div style="display:flex; gap:8px;">
           <button class="btn" id="pauseBtn">暂停</button>
+          <button class="btn" id="fsBtn">全屏</button>
           <button class="btn" onclick="document.getElementById('file').click()">换封面</button>
           <input type="file" id="file" accept="image/*" hidden>
         </div>
@@ -450,8 +452,11 @@ function drawMesh(t, amp) {
 /* ================= 状态与主循环 ================= */
 const stage = document.getElementById('stage');
 const fxA = document.getElementById('fxA');
-let mode = 'A', paused = false, speed = 1, simT = 0, lastT = 0;
+let mode = 'A', paused = false, speed = 1, simT = 0, lastT = 0, currentSkin = 1;
 let palette = [];
+function savePrefs() {
+  try { localStorage.setItem('fluidlab-prefs', JSON.stringify({ mode, skin: currentSkin })); } catch (e) {}
+}
 
 /* ---------- 音频联动：AnalyserNode 取低频能量 ---------- */
 let audioCtx = null, analyser = null, audioLevel = 0;
@@ -536,9 +541,10 @@ SKINS.forEach((src, i) => {
   skinsEl.appendChild(d);
 });
 function setSkin(i) {
+  currentSkin = i;
   [...skinsEl.children].forEach((el, j) => el.firstElementChild.classList.toggle('on', i === j));
+  savePrefs();
 }
-setSkin(1);
 
 /* ================= 控件 ================= */
 const MODE_NAMES = { A: '模式 A · 旋转模糊层', B: '模式 B · 噪声着色器', C: '模式 C · 网格渐变' };
@@ -553,6 +559,7 @@ function setMode(m) {
   document.getElementById('modeTag').textContent = MODE_NAMES[m];
   if (m !== 'A') resize();
   if (m === 'C' && palette.length) drawMesh(simT);
+  savePrefs();
 }
 document.getElementById('btnA').onclick = () => setMode('A');
 document.getElementById('btnB').onclick = () => setMode('B');
@@ -614,8 +621,26 @@ document.getElementById('pauseBtn').onclick = function () {
   fxA.classList.toggle('paused', paused);
 };
 
+/* ---------- 全屏沉浸 ---------- */
+document.getElementById('fsBtn').onclick = () => stage.requestFullscreen();
+document.addEventListener('fullscreenchange', resize);
+
+/* ---------- 空格 = 暂停/继续(全体人类的肌肉记忆) ---------- */
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && !/INPUT|BUTTON|SELECT|TEXTAREA/.test(e.target.tagName)) {
+    e.preventDefault();
+    document.getElementById('pauseBtn').click();
+  }
+});
+
+/* ---------- 启动:恢复上次的皮肤与模式偏好 ---------- */
 resize();
-loadCover(DEFAULT_COVER);
+let prefs = {};
+try { prefs = JSON.parse(localStorage.getItem('fluidlab-prefs') || '{}'); } catch (e) {}
+const initSkin = Number.isInteger(prefs.skin) && SKINS[prefs.skin] ? prefs.skin : 1;
+loadCover(SKINS[initSkin]);
+setSkin(initSkin);
+if (prefs.mode === 'B' || prefs.mode === 'C') setMode(prefs.mode);
 </script>
 </body>
 </html>
