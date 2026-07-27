@@ -43,7 +43,7 @@
 5. **本地测试必须起服务器**:Playwright 拦 file:// 协议,`python3 -m http.server 8743`,curl 验证记得 `--noproxy '*'`
 6. **音频图只建一次**:`createMediaElementSource(audioEl)` 对同一元素只能创建一次;本地音乐/演示音轨统一进 `musicBus → analyser`,机械 tick 进 `sfxBus` 绕过 analyser。切音源必须递增 `audioRequestToken`,否则离线合成完成后可能盖过用户刚选的本地音乐
 7. **Gooey 边界**:固定 960×540 设计坐标后整体缩放,不要再把百分比定位和固定 px 位移分开改。音频缩放上限 1.28;SVG filter 工作区已扩到 x=-20%/y=-25%/w=140%/h=150%;黏度上限 24 是为保住最小半径 30px 的圆
-8. **统一暂停状态机**:不要用 `audioCtx.suspend()` 做主暂停——它会连机械 SFX 一起停,且滑杆触发 `resume()` 后可能让音乐意外复播。应在 AudioBufferSource/HTMLAudioElement 层暂停;`masterResumeTicket` 只记录暂停前有播放意图的当前音源;所有异步启动在 `await` 后检查 `audioRequestToken` + `audioPlayIntent` + 当前音源,换源/暂停先递增 token。Gooey 需同时冻结 `.ball-path` 的 CSS 漂移和 rAF 写入的 pulse,主页模式 A 也必须在暂停时停止低频 transform 更新
+8. **统一暂停状态机**:不要用 `audioCtx.suspend()` 做主暂停——它会连机械 SFX 一起停,且滑杆触发 `resume()` 后可能让音乐意外复播。应在 AudioBufferSource/HTMLAudioElement 层暂停;`masterResumeTicket` 只记录暂停前有播放意图的当前音源;所有异步启动在 `await` 后检查 `audioRequestToken` + `audioPlayIntent` + 当前音源,换源/暂停先递增 token。恢复仍在 await 时再次暂停必须取消旧恢复,不能让 busy 状态吞掉用户最后一次操作。Gooey 需同时冻结 `.ball-path` 的 CSS 漂移、`.ball-core` 的 45ms transition 和 rAF 写入的 pulse,主页模式 A 也必须在暂停时停止低频 transform 更新
 
 ## 固定工作流(沿用沃林工具惯例)
 

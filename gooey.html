@@ -50,6 +50,7 @@
     transform: scale(var(--pulse, 1)); transform-origin: center;
     transition: transform 45ms linear; will-change: transform;
   }
+  .paused .ball-core { transition: none; }
   @keyframes float {
     0%   { transform: translate(0, 0); }
     50%  { transform: translate(var(--dx), calc(var(--dy) * -0.6)); }
@@ -369,9 +370,11 @@ function stopDemoSource(saveOffset) {
 
 function syncMasterUI() {
   const pauseBtn = document.getElementById('pauseBtn');
-  pauseBtn.textContent = masterToggleBusy ? '正在继续…' : (masterPaused ? '继续音画' : '暂停音画');
+  pauseBtn.textContent = masterToggleBusy && masterPaused
+    ? '正在暂停…'
+    : (masterPaused ? '继续音画' : '暂停音画');
   pauseBtn.classList.toggle('on', masterPaused);
-  pauseBtn.disabled = masterToggleBusy;
+  pauseBtn.disabled = masterToggleBusy && masterPaused;
   pauseBtn.setAttribute('aria-pressed', String(masterPaused));
   pauseBtn.setAttribute('aria-busy', String(masterToggleBusy));
 }
@@ -494,7 +497,19 @@ function setVisualPaused(next) {
 }
 
 async function toggleMasterPlayback() {
-  if (masterToggleBusy) return;
+  if (masterToggleBusy) {
+    // 恢复音频仍在 await 时，新的暂停意图必须获胜，不能让旧 Promise 稍后漏音。
+    if (!masterPaused) {
+      masterResumeTicket = (audioPlayIntent || demoRendering || isActiveAudioPlaying())
+        ? { kind: activeAudioKind }
+        : null;
+      masterPaused = true;
+      setVisualPaused(true);
+      if (masterResumeTicket) pauseActiveAudio('master');
+      else syncAudioUI();
+    }
+    return;
+  }
   if (!masterPaused) {
     masterResumeTicket = (audioPlayIntent || demoRendering || isActiveAudioPlaying())
       ? { kind: activeAudioKind }
