@@ -1,0 +1,56 @@
+# HANDOFF — Fluid Background Lab
+
+> 新窗口接手前先读完本文件。项目根目录:`~/Nutstore Files/Claude_YJ/Fluid-Background-Lab-YJ/`
+
+## 项目定位
+
+复刻 Apple Music 全屏流体背景的**创意编程实验室**,也是刘彦君个人品牌的第一个公开开源项目(定位:AI 时代的人文设计者)。单文件、零依赖、纯浏览器运行是本项目的哲学,不引入构建工具和外部库。
+
+- **GitHub**:https://github.com/l-yanjunnn/Fluid-Background-Lab-YJ (公开,MIT)
+- **在线版**:https://l-yanjunnn.github.io/Fluid-Background-Lab-YJ/ (GitHub Pages,push 即自动部署,约 1 分钟生效;大陆不挂梯子可达性不稳定,分享国内朋友可考虑 surge)
+- **gh 身份**:`gh auth status` 显示旧标签 lyanjunnn-star,实际 token 是正主 l-yanjunnn(`gh api user` 可验证),直接用即可
+
+## 当前版本:v3.1(2026-07-27)
+
+| 文件 | 内容 |
+|---|---|
+| `index.html` | 主页:三种模式 + 音频联动,全部逻辑内联 |
+| `gooey.html` | 粘液/Metaball 实验页(SVG feGaussianBlur + feColorMatrix alpha 阈值化) |
+| `README.md` | 面向公众的原理讲解(中文) |
+| `assets/` | README 用截图 |
+
+### index.html 结构(全内联,约 600 行)
+
+- **模式 A 旋转模糊层**:4 层封面 CSS rotate + `filter: blur() saturate()`,Apple Music 真实思路
+- **模式 B 噪声着色器**:WebGL fragment shader,GLSL simplex fbm + domain warping;质感参数:3 层 octave、uv×0.8(层数/频率调高会变大理石纹)
+- **模式 C 网格渐变**:4×4 控制点正弦漂移,JS 每帧细分插值(每格 14×14 + smoothstep),WebGL 顶点色;同 iOS 18 MeshGradient 思路
+- **取色**:封面缩到 48×48 → k-means 聚 5 类 → 按"饱和度×√占比"排序 → 提饱和压亮度
+- **音频联动**:AnalyserNode 取低频(bins 1-12)能量,快起慢落平滑(0.35/0.08),驱动 A 缩放呼吸 / B shader `u_audio` / C 摆幅
+
+## 版本史
+
+- v1 模式 A+B(scratchpad 时期) → v2 补模式 C、开源建仓 → v3 模式 C 提速修正 + 音频联动 + Gooey Lab → v3.1 修模式 C 音频黑边
+
+## 已知坑(改动前必读)
+
+1. **模式 C 网格边距**:控制点基础位置外扩 0.28,必须 > 最大摆幅(静息 0.11 + 音频 0.12 = 0.23)。改摆幅或加新的动态增强时,重新核算边距,否则边缘露黑底(v3.1 的教训)
+2. **动效参数可感知性**:模式 C 初版漂移周期 36s,速度滑块调 3 倍肉眼无感,被当成"失灵"。动画基础速度必须落在可感知变化区间
+3. **file:// 与 canvas 取色**:默认封面是程序化生成(toDataURL,不跨域)。若换成外部图片文件,file:// 打开会 canvas taint 报错——**必须转 base64 data URI 内嵌**
+4. **Playwright 测试窗口对用户可见**:测试时窗口出现在用户屏幕上,用户点「换封面/选择音乐」会被 Playwright 拦截文件对话框(表现为点击无反应)。测试动作要快、测完立即 browser_close
+5. **本地测试必须起服务器**:Playwright 拦 file:// 协议,`python3 -m http.server 8743`,curl 验证记得 `--noproxy '*'`
+
+## 固定工作流(沿用沃林工具惯例)
+
+改动 → 本地起服务器 Playwright 自测(含截图目检) → commit(中文信息,注明版本号) → push(Pages 自动部署) → curl 线上版本号确认生效 → 版本号写进页面 subtitle(v3.1 → v3.2 → …)
+
+## 待办(下一代迭代)
+
+1. **换音乐功能**:当前选定音乐后按钮变为播放/暂停,无法更换曲目。方案建议:「暂停音乐」旁加小按钮「换一首」重新触发 file picker(audioEl.src 换 blob URL 即可,audioCtx 无需重建)
+2. **品牌默认封面**(进行中):用户在 Lovart 生成抽象油画封面(五色板已定:普鲁士蓝/暖米白/赭石/朱砂红/雾紫,prompt 已交付,见 2026-07-27 对话录)。拿到图后:转 base64 内嵌为默认封面 → 验证 k-means 取色五色齐全 → v3.2
+3. **WebGPU 真流体模拟**:Navier-Stokes compute shader,与"假流体"三路线对比成本,做成第三个实验页
+4. 用户可能有新想法待讨论(其本人预告)
+
+## 关联
+
+- 知识沉淀:Vault-InfoTech `05_前端/流体渐变背景的三种实现.md` + `07_对话录/2026-07-27_Apple-Music流体背景三种实现复刻.md`(重大迭代后同步更新)
+- 个人品牌讨论脉络与封面色板含义:见上述对话录当日记录
